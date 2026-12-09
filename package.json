@@ -1,6 +1,6 @@
 {
   "name": "@atomic-ehr/fhir-canonical-manager",
-  "version": "0.0.29",
+  "version": "0.0.30",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
