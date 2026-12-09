@@ -16,7 +16,7 @@ import {
 import { DEFAULT_REGISTRY } from "../constants.js";
 import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder, installTgzPackage } from "../local.js";
-import { detectPackageManager, installPackages } from "../package.js";
+import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
 import { resolveWithContext } from "../resolver.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
@@ -31,6 +31,7 @@ import type {
     PackageInfo,
     PackageJson,
     PackageName,
+    PackagePatch,
     Patches,
     PatchReportSink,
     Reference,
@@ -188,6 +189,22 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         );
         return checks.every(Boolean);
     };
+    /** The cache key covers the package set, not the patches. A cached manifest that the current
+     *  `packageJson` patches would change (e.g. an `ensureDependency` that adds a dependency) means
+     *  the install walk and the scan ran under other patches, so the record cannot be reused. */
+    const areCachedManifestsCurrent = async (
+        packagesRecord: Record<string, PackageInfo>,
+        patches: PackagePatch[],
+    ): Promise<boolean> => {
+        const checks = await Promise.all(
+            Object.values(packagesRecord).map(async (pkg) => {
+                if (!pkg.path) return true;
+                const current = await readPatchedPackageJson(pkg.path, patches, () => {});
+                return current === undefined || JSON.stringify(current) === JSON.stringify(pkg.packageJson);
+            }),
+        );
+        return checks.every(Boolean);
+    };
 
     // Ensure registry URL ends with /
     let registry = DEFAULT_REGISTRY;
@@ -339,7 +356,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
             const localPackagesPresent = await ensureLocalPackagesPresent(npmPackagePath);
 
-            isCacheValid = cacheKeyMatches && lockHashMatches && cachedPackagesPresent && localPackagesPresent;
+            const cachedManifestsCurrent =
+                cachedPackagesPresent &&
+                (await areCachedManifestsCurrent(cachedData.packages, effectivePatches.packageJson));
+
+            isCacheValid =
+                cacheKeyMatches &&
+                lockHashMatches &&
+                cachedPackagesPresent &&
+                localPackagesPresent &&
+                cachedManifestsCurrent;
         }
 
         if (isCacheValid && cachedData) {

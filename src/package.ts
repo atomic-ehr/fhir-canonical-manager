@@ -82,7 +82,7 @@ const getInstalledPackagePath = (packageName: PackageName, pwd: string): string 
  * handlers again when the package is indexed; handlers are pure, so running them twice is
  * safe.
  */
-const readPatchedPackageJson = async (
+export const readPatchedPackageJson = async (
     packagePath: string,
     patches: PackagePatch[],
     report: PatchReportSink,
