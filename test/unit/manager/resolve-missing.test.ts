@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -239,7 +240,12 @@ describe("resolveMissing", () => {
     });
 
     const missingDir = (wd: string) => path.join(wd, "resolve-missing");
-    const filesIn = async (d: string) => (await fs.readdir(d).catch(() => [] as string[])).sort();
+    // An archive is named <name>-<version>-<digest of its bytes>[-n].tgz; the digest is left out here.
+    const filesIn = async (d: string) =>
+        (await fs.readdir(d).catch(() => [] as string[]))
+            .map((f) => f.replace(/-[0-9a-f]{16}(-\d+)?\.tgz$/, ".tgz"))
+            .sort();
+    const digestOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
     const fetched = (m: { report(): unknown[] }) =>
         m.report().filter((e) => (e as { kind: string }).kind === "fetched");
 
@@ -502,6 +508,67 @@ describe("resolveMissing", () => {
         await m.init();
         await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
         expect(await filesIn(missingDir(wd))).toEqual(["example.fetched-2.0.0.tgz"]);
+    });
+
+    test("an archive of an earlier run with another package under the old name is not installed", async () => {
+        const served = twoVersions();
+        const s = server(served);
+        const wd = dir();
+        await fs.mkdir(missingDir(wd), { recursive: true });
+        const foreign = packageTgz("example.other", "3.0.0", PROFILE);
+        await fs.writeFile(path.join(missingDir(wd), "example.fetched-2.0.0.tgz"), foreign);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const entry = await m.resolveEntry(PROFILE);
+        expect(entry.package).toEqual({ name: "example.fetched", version: "2.0.0" });
+        expect(await m.searchEntries({ url: PROFILE })).toHaveLength(1);
+        expect(
+            Buffer.from(await fs.readFile(path.join(missingDir(wd), "example.fetched-2.0.0.tgz"))).equals(
+                Buffer.from(foreign),
+            ),
+        ).toBe(true);
+    });
+
+    test("a file under the very name of the checked bytes but with other bytes is neither read nor overwritten", async () => {
+        const served = twoVersions();
+        const right = served.files["https://cdn.test/f-2.0.0.tgz"] as Uint8Array;
+        const s = server(served);
+        const wd = dir();
+        await fs.mkdir(missingDir(wd), { recursive: true });
+        const foreign = packageTgz("example.other", "3.0.0", PROFILE);
+        const taken = path.join(missingDir(wd), `example.fetched-2.0.0-${digestOf(right)}.tgz`);
+        await fs.writeFile(taken, foreign);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package).toEqual({ name: "example.fetched", version: "2.0.0" });
+        expect(Buffer.from(await fs.readFile(taken)).equals(Buffer.from(foreign))).toBe(true);
+        const next = path.join(missingDir(wd), `example.fetched-2.0.0-${digestOf(right)}-1.tgz`);
+        expect(Buffer.from(await fs.readFile(next)).equals(Buffer.from(right))).toBe(true);
+    });
+
+    test("the same bytes from an earlier run are used again, not written twice", async () => {
+        const served = twoVersions();
+        const right = served.files["https://cdn.test/f-2.0.0.tgz"] as Uint8Array;
+        const s = server(served);
+        const wd = dir();
+        await fs.mkdir(missingDir(wd), { recursive: true });
+        await fs.writeFile(path.join(missingDir(wd), `example.fetched-2.0.0-${digestOf(right)}.tgz`), right);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).version).toBe("2.0.0");
+        expect(await fs.readdir(missingDir(wd))).toEqual([`example.fetched-2.0.0-${digestOf(right)}.tgz`]);
     });
 
     test("a pre-release is older than its release", async () => {

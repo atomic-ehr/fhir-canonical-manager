@@ -110,6 +110,30 @@ const compareVersions = (a: string, b: string): number => {
 
 // The package.json inside a .tgz, read without installing it; undefined when it is not a package.
 const MAX_UNPACKED = 512 * 1024 * 1024;
+/**
+ * Where the checked bytes of a downloaded package are kept: `<name>-<version>-<digest>.tgz`,
+ * the digest that of the bytes, so what is installed is exactly what was checked. A file
+ * with the same bytes is used again (`fileBefore`); one with other bytes under that name is
+ * neither read nor overwritten — the next free `-1`, `-2` … name is taken.
+ */
+const placeArchive = async (
+    dir: string,
+    candidate: { name: string; version: string },
+    bytes: Uint8Array,
+): Promise<{ archivePath: string; fileBefore: boolean }> => {
+    const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    for (let n = 0; ; n++) {
+        const name = `${candidate.name}-${candidate.version}-${digest}${n ? `-${n}` : ""}.tgz`;
+        const archivePath = Path.resolve(Path.join(dir, name));
+        const existing = await afs.readFile(archivePath).catch(() => undefined);
+        if (!existing) {
+            await afs.writeFile(archivePath, bytes);
+            return { archivePath, fileBefore: false };
+        }
+        if (Buffer.from(existing).equals(Buffer.from(bytes))) return { archivePath, fileBefore: true };
+    }
+};
+
 const packageJsonOfTgz = (bytes: Uint8Array): Record<string, unknown> | undefined => {
     let tar: Uint8Array;
     try {
@@ -851,14 +875,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 continue;
             }
             await ensureDir(dir);
-            const archivePath = Path.resolve(Path.join(dir, `${candidate.name}-${candidate.version}.tgz`));
+            // The file is named by its content: what is installed is exactly the bytes checked
+            // above. A file of an earlier run under the same name holds the same bytes; one with
+            // other bytes has another name and is never read or overwritten.
             // Only what this attempt adds is taken back: a file, a spec or a meta that was
             // there before stays.
-            const fileBefore = await afs
-                .stat(archivePath)
-                .then(() => true)
-                .catch(() => false);
-            if (!fileBefore) await afs.writeFile(archivePath, bytes);
+            const { archivePath, fileBefore } = await placeArchive(dir, candidate, bytes);
             const specsBefore = [...packageSpecs];
             const metaBefore = pathPackageMeta.get(archivePath);
             const undo = async (): Promise<void> => {

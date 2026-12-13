@@ -459,7 +459,11 @@ await manager.resolveEntry(
   must name the candidate's name and version and list a FHIR version of the same
   major.minor. Anything else — another package, a broken archive — is skipped and its
   file is not kept.
-- The package is installed with `addTgzPackage` from `<workingDir>/resolve-missing/`. The
+- The package is installed with `addTgzPackage` from
+  `<workingDir>/resolve-missing/<name>-<version>-<digest>.tgz`, where the digest is that of
+  the bytes checked above: what is installed is exactly what was checked. A file of an earlier
+  run with the same bytes is used again; one with other bytes under that name is neither read
+  nor overwritten (the new archive gets a `-1`, `-2` … suffix). The
   install is kept only if the question is then answered with all its filters (`version`,
   `package`, `sourceContext`); otherwise it is undone — the package list and the index go back to what they were, and
   the file is removed only if this attempt wrote it — and the next candidate is tried.
