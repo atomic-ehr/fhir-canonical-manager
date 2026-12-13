@@ -305,6 +305,7 @@ interface Config {
   preprocessPackage?: (ctx: PreprocessContext) => PreprocessContext;
   /** @deprecated use `packageIndex` */
   ignorePackageIndex?: boolean;
+  resolveMissing?: ResolveMissingConfig; // Off by default — see "Finding what is not installed"
 }
 ```
 
@@ -403,6 +404,7 @@ const report = manager.report(); // ReportEntry[]
 //   { kind: "index-recovery"; package; reason; recovered }
 //   | { kind: "exclusion"; package; url; reason }
 //   | { kind: "deprecation"; message }
+//   | { kind: "fetched"; url; package; from: "catalog" }   // resolveMissing
 ```
 
 Returns a record of every defect-handling action taken (index recoveries, exclusions,
@@ -412,6 +414,41 @@ deprecation notices), so downstream tools can explain why a canonical is missing
 > the `indexEntry` phase runs on every load. `index-recovery` entries are only produced while
 > **building** the index, so a cached run reports nothing for them — use `dropCache: true` to
 > rebuild if you need to see why a package's index was repaired.
+
+### Finding what is not installed: `resolveMissing`
+
+Off by default: `resolveEntry` / `resolve` answer only from the installed packages and throw
+on a miss. With `resolveMissing` set, a miss on an absolute `http(s)` canonical asks the
+package catalog which package defines it, installs that package the ordinary way (the
+package manager, with its dependencies) and looks again. Nothing goes to the network unless
+this option is given.
+
+```typescript
+const manager = CanonicalManager({
+    packages: ["hl7.fhir.r4.core@4.0.1"],
+    workingDir: "./fhir-packages",
+    resolveMissing: {
+        catalog: "https://packages2.fhir.org/packages", // GET <catalog>/catalog?canonical=<url>
+        fhirVersion: "4.0.1",                           // only packages of this FHIR version
+        maxInstalls: 10,                                // per manager; default 10
+        // fetch: myFetch,                              // default globalThis.fetch
+    },
+});
+await manager.init();
+await manager.resolveEntry(
+    "http://fhir.org/guides/onc/us-quality-core/StructureDefinition/us-quality-core-patient",
+); // installs fhir.onc.us-quality-core (and what it depends on), then answers
+```
+
+- Candidates: the packages the catalog names for the url, of the same FHIR major.minor;
+  the core packages (`hl7.fhir.rN.core` / `expansions` / `elements`) are never installed
+  this way. First the version the package in `sourceContext` depends on, then the newest.
+  A version already installed is skipped.
+- The `.tgz` is downloaded with `fetch` into `<workingDir>/resolve-missing/` and installed
+  with `addTgzPackage`; if the url is then found, it is returned, otherwise the next
+  candidate is tried.
+- A url that was not found is remembered: it is not asked again by this manager.
+- `report()` lists every install: `{ kind: "fetched"; url; package; from: "catalog" }`.
 
 ### `init(): Promise<void>`
 

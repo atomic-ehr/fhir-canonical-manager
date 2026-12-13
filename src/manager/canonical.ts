@@ -64,6 +64,27 @@ const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
 };
 
 /** A diagnostics sink plus the backing entries array exposed via `report()`. */
+type CatalogEntry = { name: string; version: string; fhirVersion?: string; url?: string };
+
+// The core packages are never fetched this way: a run states its core.
+const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/;
+
+const majorMinor = (v: string): string => v.split(".").slice(0, 2).join(".");
+
+const compareVersions = (a: string, b: string): number => {
+    const pa = a.split(/[.-]/);
+    const pb = b.split(/[.-]/);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const x = pa[i] ?? "";
+        const y = pb[i] ?? "";
+        const nx = Number(x);
+        const ny = Number(y);
+        const c = Number.isFinite(nx) && Number.isFinite(ny) && x !== "" && y !== "" ? nx - ny : x.localeCompare(y);
+        if (c !== 0) return c;
+    }
+    return 0;
+};
+
 const createReportSink = (): { sink: PatchReportSink; entries: ReportEntry[] } => {
     const entries: ReportEntry[] = [];
     return {
@@ -218,6 +239,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     // Composed patch + de-duped diagnostics sink, built once and used at all three phases.
     const { sink: reportSink, entries: reportEntries } = createReportSink();
+    // What resolveMissing installed: kept across rebuilds (destroy() clears reportEntries).
+    const fetchedEntries: ReportEntry[] = [];
+    const missingUrls = new Set<string>();
+    let installsLeft = config.resolveMissing?.maxInstalls ?? 10;
     const effectivePatches = resolveEffectivePatch(config);
 
     const installConfiguredLocalPackages = async (npmPackagePath: string): Promise<void> => {
@@ -380,6 +405,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 report: reportSink,
             });
             await installConfiguredLocalPackages(npmPackagePath);
+            // A manager with no packages yet (resolveMissing fills it) has nothing installed.
+            await ensureDir(nodeModulesPath);
             await loadPackagesIntoCache(cache, npmPackagePath, {
                 packageIndexMode,
                 patches: effectivePatches,
@@ -447,7 +474,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             }
         }
 
-        const entries = cache.entries[canonicalUrl] || [];
+        let entries = cache.entries[canonicalUrl] || [];
+
+        if (entries.length === 0 && config.resolveMissing) {
+            if (await installMissing(canonicalUrl, options?.sourceContext)) {
+                entries = cache.entries[canonicalUrl] || [];
+            }
+        }
 
         if (entries.length === 0) {
             throw new Error(`Cannot resolve canonical URL: ${canonicalUrl}`);
@@ -644,6 +677,73 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return results;
     };
 
+    // resolveMissing: the catalog names packages that hold the url; the first that installs and
+    // then has the url wins. A url found nowhere is remembered and not asked again.
+    const installMissing = async (canonicalUrl: string, sourceContext?: SourceContext): Promise<boolean> => {
+        const rm = config.resolveMissing;
+        if (!rm || missingUrls.has(canonicalUrl) || !/^https?:\/\//.test(canonicalUrl)) return false;
+        const doFetch = rm.fetch ?? globalThis.fetch;
+        const catalog = rm.catalog.replace(/\/+$/, "");
+        let found: CatalogEntry[] = [];
+        try {
+            const res = await doFetch(`${catalog}/catalog?canonical=${encodeURIComponent(canonicalUrl)}`, {
+                headers: { Accept: "application/json" },
+            });
+            const body = res.ok ? await res.json() : [];
+            found = Array.isArray(body) ? (body as CatalogEntry[]) : [];
+        } catch {
+            found = [];
+        }
+        const fhir = majorMinor(rm.fhirVersion);
+        const candidates = found.filter(
+            (e) =>
+                typeof e?.name === "string" &&
+                typeof e?.version === "string" &&
+                !CORE_PACKAGE.test(e.name) &&
+                (e.fhirVersion === undefined || majorMinor(String(e.fhirVersion)) === fhir),
+        );
+        const pinned = sourceContext?.package
+            ? (cache.packages[sourceContext.package.name]?.packageJson?.dependencies as
+                  | Record<string, string>
+                  | undefined)
+            : undefined;
+        candidates.sort((a, b) => {
+            const ap = pinned?.[a.name] === a.version ? 1 : 0;
+            const bp = pinned?.[b.name] === b.version ? 1 : 0;
+            return bp - ap || compareVersions(b.version, a.version);
+        });
+        for (const candidate of candidates) {
+            if (installsLeft <= 0) break;
+            if (cache.packages[candidate.name]?.id?.version === candidate.version) continue;
+            const tgzUrl = candidate.url ?? `${catalog}/${candidate.name}/${candidate.version}`;
+            let bytes: Uint8Array;
+            try {
+                const res = await doFetch(tgzUrl);
+                if (!res.ok) continue;
+                bytes = new Uint8Array(await res.arrayBuffer());
+            } catch {
+                continue;
+            }
+            installsLeft -= 1;
+            const dir = Path.join(workingDir, "resolve-missing");
+            await ensureDir(dir);
+            const archivePath = Path.join(dir, `${candidate.name}-${candidate.version}.tgz`);
+            await afs.writeFile(archivePath, bytes);
+            let id: PackageId;
+            try {
+                id = await addTgzPackage({ archivePath });
+            } catch {
+                continue;
+            }
+            if ((cache.entries[canonicalUrl] || []).length > 0) {
+                fetchedEntries.push({ kind: "fetched", url: canonicalUrl, package: id, from: "catalog" });
+                return true;
+            }
+        }
+        missingUrls.add(canonicalUrl);
+        return false;
+    };
+
     const packageJson = async (packageName: PackageName): Promise<PackageJson> => {
         ensureInitialized();
         const pkg = cache.packages[packageName];
@@ -714,6 +814,6 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         smartSearch,
         getSearchParametersForResource,
         packageJson,
-        report: (): ReportEntry[] => [...reportEntries],
+        report: (): ReportEntry[] => [...reportEntries, ...fetchedEntries],
     };
 };

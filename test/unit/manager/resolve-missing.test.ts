@@ -1,0 +1,226 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { gzipSync } from "node:zlib";
+import { CanonicalManager } from "../../../src";
+
+// No network: the catalog and the .tgz come from a fetch written here; the package is
+// installed from the downloaded file by the package manager, as addTgzPackage does.
+
+const CATALOG = "https://catalog.test/packages";
+const PROFILE = "http://example.org/fhir/StructureDefinition/FetchedProfile";
+
+const tarOf = (files: Record<string, string>): Uint8Array => {
+    const blocks: Uint8Array[] = [];
+    const enc = new TextEncoder();
+    for (const [name, text] of Object.entries(files)) {
+        const data = enc.encode(text);
+        const header = new Uint8Array(512);
+        header.set(enc.encode(name), 0);
+        header.set(enc.encode("0000644\0"), 100);
+        header.set(enc.encode("0000000\0"), 108);
+        header.set(enc.encode("0000000\0"), 116);
+        header.set(enc.encode(`${data.length.toString(8).padStart(11, "0")}\0`), 124);
+        header.set(enc.encode("00000000000\0"), 136);
+        header.set(enc.encode("        "), 148);
+        header[156] = "0".charCodeAt(0);
+        header.set(enc.encode("ustar\0"), 257);
+        header.set(enc.encode("00"), 263);
+        let sum = 0;
+        for (const b of header) sum += b;
+        header.set(enc.encode(`${sum.toString(8).padStart(6, "0")}\0 `), 148);
+        blocks.push(header, data, new Uint8Array((512 - (data.length % 512)) % 512));
+    }
+    blocks.push(new Uint8Array(1024));
+    const out = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
+    let at = 0;
+    for (const b of blocks) {
+        out.set(b, at);
+        at += b.length;
+    }
+    return out;
+};
+
+const packageTgz = (name: string, version: string, url: string): Uint8Array =>
+    gzipSync(
+        tarOf({
+            "package/package.json": JSON.stringify({ name, version, fhirVersions: ["4.0.1"] }),
+            "package/.index.json": JSON.stringify({
+                "index-version": 1,
+                files: [
+                    {
+                        filename: "StructureDefinition-FetchedProfile.json",
+                        resourceType: "StructureDefinition",
+                        id: "FetchedProfile",
+                        url,
+                        version,
+                        kind: "resource",
+                        type: "Patient",
+                    },
+                ],
+            }),
+            "package/StructureDefinition-FetchedProfile.json": JSON.stringify({
+                resourceType: "StructureDefinition",
+                id: "FetchedProfile",
+                url,
+                version,
+                type: "Patient",
+            }),
+        }),
+    );
+
+type Served = { catalog: Record<string, unknown[]>; files: Record<string, Uint8Array> };
+const server = (served: Served) => {
+    const requests: string[] = [];
+    const fakeFetch = (async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        requests.push(url);
+        if (url.startsWith(`${CATALOG}/catalog?canonical=`)) {
+            const canonical = decodeURIComponent(url.slice(`${CATALOG}/catalog?canonical=`.length));
+            return new Response(JSON.stringify(served.catalog[canonical] ?? []), { status: 200 });
+        }
+        const bytes = served.files[url];
+        return bytes ? new Response(bytes, { status: 200 }) : new Response("not found", { status: 404 });
+    }) as typeof globalThis.fetch;
+    return { fetch: fakeFetch, requests };
+};
+
+describe("resolveMissing", () => {
+    // Relative, as the other manager tests: the cache path is joined with process.cwd().
+    const tmpRoot = path.join("tmp", "resolve-missing-tests");
+    let n = 0;
+    const dir = () => path.join(tmpRoot, `wd-${++n}`);
+
+    beforeAll(async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(tmpRoot, { recursive: true });
+    });
+    afterAll(async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    });
+
+    const twoVersions = (): Served => ({
+        catalog: {
+            [PROFILE]: [
+                {
+                    name: "example.fetched",
+                    version: "1.0.0",
+                    fhirVersion: "4.0.1",
+                    url: "https://cdn.test/f-1.0.0.tgz",
+                },
+                {
+                    name: "example.fetched",
+                    version: "2.0.0",
+                    fhirVersion: "4.0.1",
+                    url: "https://cdn.test/f-2.0.0.tgz",
+                },
+                { name: "example.r5only", version: "9.0.0", fhirVersion: "5.0.0", url: "https://cdn.test/r5.tgz" },
+                { name: "hl7.fhir.r4.core", version: "4.0.1", fhirVersion: "4.0.1", url: "https://cdn.test/core.tgz" },
+            ],
+        },
+        files: {
+            "https://cdn.test/f-1.0.0.tgz": packageTgz("example.fetched", "1.0.0", PROFILE),
+            "https://cdn.test/f-2.0.0.tgz": packageTgz("example.fetched", "2.0.0", PROFILE),
+        },
+    });
+
+    test("without resolveMissing nothing is asked: the url is not resolved", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
+        expect(s.requests).toEqual([]);
+    });
+
+    test("with it: the latest package of this FHIR version is installed and the url resolves", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const entry = await m.resolveEntry(PROFILE);
+        expect(entry.package).toEqual({ name: "example.fetched", version: "2.0.0" });
+        expect(s.requests).toEqual([
+            `${CATALOG}/catalog?canonical=${encodeURIComponent(PROFILE)}`,
+            "https://cdn.test/f-2.0.0.tgz",
+        ]);
+        expect(m.report()).toContainEqual({
+            kind: "fetched",
+            url: PROFILE,
+            package: { name: "example.fetched", version: "2.0.0" },
+            from: "catalog",
+        });
+        // Resolved again from the index: nothing more is asked.
+        await m.resolveEntry(PROFILE);
+        expect(s.requests).toHaveLength(2);
+    });
+
+    test("a download that fails: the next version is tried", async () => {
+        const served = twoVersions();
+        delete served.files["https://cdn.test/f-2.0.0.tgz"];
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("1.0.0");
+    });
+
+    test("found nowhere: an error, and the catalog is not asked twice", async () => {
+        const s = server({ catalog: {}, files: {} });
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
+        expect(s.requests).toHaveLength(1);
+    });
+
+    test("maxInstalls 0: nothing is downloaded", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 0 },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual([]);
+    });
+
+    test("only another FHIR version or the core: nothing is installed", async () => {
+        const served = twoVersions();
+        served.catalog[PROFILE] = (served.catalog[PROFILE] as Array<{ name: string }>).filter(
+            (e) => e.name === "example.r5only" || e.name === "hl7.fhir.r4.core",
+        );
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual([]);
+    });
+
+    test("a relative or non-http url is never looked for", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry("Patient")).rejects.toThrow();
+        await expect(m.resolveEntry("urn:uuid:1")).rejects.toThrow();
+        expect(s.requests).toEqual([]);
+    });
+});

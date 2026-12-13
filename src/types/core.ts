@@ -88,7 +88,8 @@ export type ReportEntry =
           recovered: number;
       }
     | { kind: "exclusion"; package: PackageId; url: string; reason: string }
-    | { kind: "deprecation"; message: string };
+    | { kind: "deprecation"; message: string }
+    | { kind: "fetched"; url: string; package: PackageId; from: "catalog" };
 
 /** Diagnostics sink passed to patches as their second argument. */
 export type PatchReportSink = (entry: ReportEntry) => void;
@@ -151,6 +152,23 @@ export interface Config {
      * Setting both `packageIndex` and `ignorePackageIndex` throws.
      */
     ignorePackageIndex?: boolean;
+    /**
+     * Off unless set. With it, a canonical url that no installed package has is looked for in
+     * a package catalog; the package found is downloaded and installed the usual way (with
+     * its dependencies), and the url is resolved again. Nothing goes to the network without it.
+     */
+    resolveMissing?: ResolveMissingConfig;
+}
+
+export interface ResolveMissingConfig {
+    /** The catalog: `<catalog>/catalog?canonical=<url>` names the packages that hold the url. E.g. `https://packages2.fhir.org/packages`. */
+    catalog: string;
+    /** Only packages for this FHIR version (major.minor) are taken, e.g. `4.0.1`. */
+    fhirVersion: string;
+    /** How many packages one manager may install this way. Default 10. */
+    maxInstalls?: number;
+    /** The fetch used for the catalog and the downloads. Default `globalThis.fetch`. */
+    fetch?: typeof fetch;
 }
 
 export interface TgzPackageConfig {
