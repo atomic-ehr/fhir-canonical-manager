@@ -424,6 +424,86 @@ describe("resolveMissing", () => {
         expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
     });
 
+    test("a source context orders what passes the filters; it does not replace them", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+        const sourceContext = { package: { name: "example.fetched", version: "2.0.0" } };
+        const before = s.requests.length;
+        // Version 1.0.0 is asked for: the context package (2.0.0) does not answer it.
+        await expect(m.resolveEntry(PROFILE, { sourceContext, version: "1.0.0" })).rejects.toThrow();
+        // Another package is asked for: the context package does not answer it either.
+        await expect(m.resolveEntry(PROFILE, { sourceContext, package: "other" })).rejects.toThrow();
+        // Without filters the context still finds its own entry, and nothing is asked.
+        expect((await m.resolveEntry(PROFILE, { sourceContext })).package?.version).toBe("2.0.0");
+        expect(s.requests.length).toBeGreaterThanOrEqual(before);
+        expect(s.requests.slice(before).filter((u) => u.endsWith(".tgz"))).toEqual([]);
+    });
+
+    test("among entries that pass the filters, the one of the context package comes first", async () => {
+        const wd = dir();
+        await fs.mkdir(wd, { recursive: true });
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        for (const name of ["example.a", "example.b"]) {
+            const file = path.resolve(path.join(wd, `${name}.tgz`));
+            await fs.writeFile(file, packageTgz(name, "1.0.0", PROFILE));
+            await m.addTgzPackage({ archivePath: file });
+        }
+        for (const name of ["example.a", "example.b"]) {
+            const sourceContext = { package: { name, version: "1.0.0" } };
+            expect((await m.resolveEntry(PROFILE, { sourceContext })).package?.name).toBe(name);
+        }
+        // A context in another version of the package is not its own package.
+        const other = { package: { name: "example.b", version: "9.0.0" } };
+        const first = (await m.resolveEntry(PROFILE)).package?.name ?? "";
+        expect((await m.resolveEntry(PROFILE, { sourceContext: other })).package?.name).toBe(first);
+    });
+
+    test("another version of a package already installed is not installed over it; nothing installed before is lost", async () => {
+        const s = server(twoVersions());
+        const wd = dir();
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE, { version: "2.0.0" })).version).toBe("2.0.0");
+        // 1.0.0 is a miss: example.fetched is there in 2.0.0, and it stays.
+        await expect(m.resolveEntry(PROFILE, { version: "1.0.0" })).rejects.toThrow();
+        expect((await m.resolveEntry(PROFILE, { version: "2.0.0" })).version).toBe("2.0.0");
+        expect((await m.searchEntries({ url: PROFILE })).map((e) => e.version)).toEqual(["2.0.0"]);
+        expect(await filesIn(missingDir(wd))).toEqual(["example.fetched-2.0.0.tgz"]);
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/f-2.0.0.tgz"]);
+        expect(fetched(m)).toHaveLength(1);
+    });
+
+    test("an attempt that fails does not take away a file that was there before it", async () => {
+        const served = twoVersions();
+        const s = server(served);
+        const wd = dir();
+        await fs.mkdir(missingDir(wd), { recursive: true });
+        // A file of an earlier run, with a package that does not hold the url asked for.
+        const earlier = packageTgz("example.fetched", "2.0.0", "http://example.org/fhir/StructureDefinition/Other");
+        await fs.writeFile(path.join(missingDir(wd), "example.fetched-2.0.0.tgz"), earlier);
+        served.files["https://cdn.test/f-2.0.0.tgz"] = earlier;
+        served.files["https://cdn.test/f-1.0.0.tgz"] = earlier;
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(await filesIn(missingDir(wd))).toEqual(["example.fetched-2.0.0.tgz"]);
+    });
+
     test("a pre-release is older than its release", async () => {
         const served = twoVersions();
         served.catalog[PROFILE] = [

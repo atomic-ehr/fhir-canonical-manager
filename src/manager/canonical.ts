@@ -19,7 +19,6 @@ import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder, installTgzPackage } from "../local.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
-import { resolveWithContext } from "../resolver.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
 import { filterBySmartSearch } from "../search/index.js";
 import type {
@@ -554,26 +553,22 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     type LookupOptions = { package?: string; version?: string; sourceContext?: SourceContext };
 
     // The index alone, with the filters of the question; nothing is installed here.
+    // `package` and `version` are filters; `sourceContext` only orders what passes them:
+    // an entry of the context package itself comes first. The version of a package is not
+    // the version of a resource in it.
     const pickEntry = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined => {
         let filtered = [...(cache.entries[canonicalUrl] || [])];
         if (options?.package) filtered = filtered.filter((e) => e.package?.name === options.package);
         if (options?.version) filtered = filtered.filter((e) => e.version === options.version);
-        return filtered[0];
+        const context = options?.sourceContext?.package;
+        const own = context
+            ? filtered.find((e) => e.package?.name === context.name && e.package?.version === context.version)
+            : undefined;
+        return own ?? filtered[0];
     };
 
-    const findEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
-        const entry = pickEntry(canonicalUrl, options);
-        if (!entry) throw new Error(`No matching resource found for ${canonicalUrl}`);
-        return entry;
-    };
-
-    const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> => {
-        if (options?.sourceContext) {
-            const contextResolved = await resolveWithContext(canonicalUrl, options.sourceContext, cache, findEntry);
-            if (contextResolved) return contextResolved;
-        }
-        return pickEntry(canonicalUrl, options);
-    };
+    const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
+        pickEntry(canonicalUrl, options);
 
     const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
         await settled();
@@ -832,7 +827,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         const dir = Path.join(workingDir, "resolve-missing");
         for (const candidate of candidates) {
             if (installsLeft <= 0) return false;
-            if (cache.packages[candidate.name]?.id?.version === candidate.version) continue;
+            // The index holds one version of a package: a version of a package that is already
+            // there is never installed over it (that would take away what an earlier answer
+            // gave). Asking for another version of such a package is a miss.
+            if (cache.packages[candidate.name]) continue;
             installsLeft -= 1;
             const tgzUrl = candidate.url ?? `${catalog}/${candidate.name}/${candidate.version}`;
             let bytes: Uint8Array;
@@ -854,12 +852,20 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             }
             await ensureDir(dir);
             const archivePath = Path.resolve(Path.join(dir, `${candidate.name}-${candidate.version}.tgz`));
-            await afs.writeFile(archivePath, bytes);
+            // Only what this attempt adds is taken back: a file, a spec or a meta that was
+            // there before stays.
+            const fileBefore = await afs
+                .stat(archivePath)
+                .then(() => true)
+                .catch(() => false);
+            if (!fileBefore) await afs.writeFile(archivePath, bytes);
             const specsBefore = [...packageSpecs];
+            const metaBefore = pathPackageMeta.get(archivePath);
             const undo = async (): Promise<void> => {
                 packageSpecs.splice(0, packageSpecs.length, ...specsBefore);
-                pathPackageMeta.delete(archivePath);
-                await afs.rm(archivePath, { force: true });
+                if (metaBefore) pathPackageMeta.set(archivePath, metaBefore);
+                else pathPackageMeta.delete(archivePath);
+                if (!fileBefore) await afs.rm(archivePath, { force: true });
                 await rebuildWithCurrentConfig();
             };
             let id: PackageId;

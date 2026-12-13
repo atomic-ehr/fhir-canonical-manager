@@ -440,22 +440,29 @@ await manager.resolveEntry(
 ); // installs fhir.onc.us-quality-core (and what it depends on), then answers
 ```
 
-- Only the outer `resolveEntry` / `resolve` installs. The lookup inside it — including the
-  one in the package of `sourceContext` — reads the index only.
+- Only the outer `resolveEntry` / `resolve` installs. The lookup inside it reads the index
+  only.
+- `version` and `package` are filters; `sourceContext` never replaces them. Among the
+  entries that pass the filters, the one of the `sourceContext` package itself (name and
+  version) comes first. The version of a package is not the version of a resource in it.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the core packages
   (`hl7.fhir.rN.core` / `expansions` / `elements`) are never installed this way; with
   `package` asked for, only that package. Order: the version the package in
   `sourceContext` depends on, then the version asked for, then the newest (semver: a
-  pre-release is older than its release). A version already installed is skipped.
+  pre-release is older than its release).
+- The index holds one version of a package. A package that is already installed — by
+  `packages`, by hand or by an earlier answer — is never installed again in another
+  version: asking for a version of its resource that it does not have is a miss, and what
+  an earlier answer gave stays.
 - Before anything is installed, the downloaded `.tgz` is read: its `package/package.json`
   must name the candidate's name and version and list a FHIR version of the same
   major.minor. Anything else — another package, a broken archive — is skipped and its
   file is not kept.
 - The package is installed with `addTgzPackage` from `<workingDir>/resolve-missing/`. The
   install is kept only if the question is then answered with all its filters (`version`,
-  `package`, `sourceContext`); otherwise it is undone — the package list, the file and the
-  index go back to what they were — and the next candidate is tried.
+  `package`, `sourceContext`); otherwise it is undone — the package list and the index go back to what they were, and
+  the file is removed only if this attempt wrote it — and the next candidate is tried.
 - Installs run one at a time. A question asked while another installs waits and then
   looks again, so two questions at once download a package once; `searchEntries`, `read`
   and `resolveEntry` wait for a running install instead of failing.
