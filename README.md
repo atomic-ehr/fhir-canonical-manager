@@ -440,14 +440,30 @@ await manager.resolveEntry(
 ); // installs fhir.onc.us-quality-core (and what it depends on), then answers
 ```
 
-- Candidates: the packages the catalog names for the url, of the same FHIR major.minor;
-  the core packages (`hl7.fhir.rN.core` / `expansions` / `elements`) are never installed
-  this way. First the version the package in `sourceContext` depends on, then the newest.
-  A version already installed is skipped.
-- The `.tgz` is downloaded with `fetch` into `<workingDir>/resolve-missing/` and installed
-  with `addTgzPackage`; if the url is then found, it is returned, otherwise the next
-  candidate is tried.
-- A url that was not found is remembered: it is not asked again by this manager.
+- Only the outer `resolveEntry` / `resolve` installs. The lookup inside it — including the
+  one in the package of `sourceContext` — reads the index only.
+- Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
+  FHIR major.minor (an entry without one is not taken); the core packages
+  (`hl7.fhir.rN.core` / `expansions` / `elements`) are never installed this way; with
+  `package` asked for, only that package. Order: the version the package in
+  `sourceContext` depends on, then the version asked for, then the newest (semver: a
+  pre-release is older than its release). A version already installed is skipped.
+- Before anything is installed, the downloaded `.tgz` is read: its `package/package.json`
+  must name the candidate's name and version and list a FHIR version of the same
+  major.minor. Anything else — another package, a broken archive — is skipped and its
+  file is not kept.
+- The package is installed with `addTgzPackage` from `<workingDir>/resolve-missing/`. The
+  install is kept only if the question is then answered with all its filters (`version`,
+  `package`, `sourceContext`); otherwise it is undone — the package list, the file and the
+  index go back to what they were — and the next candidate is tried.
+- Installs run one at a time. A question asked while another installs waits and then
+  looks again, so two questions at once download a package once; `searchEntries`, `read`
+  and `resolveEntry` wait for a running install instead of failing.
+- `maxInstalls` counts every download started, successful or not; at zero the catalog is
+  not asked.
+- A question that could not be answered — url, version, package and the context package —
+  is remembered and not asked again; another version of the same url still is. A catalog
+  that does not answer (an error status, no connection) is not remembered.
 - `report()` lists every install: `{ kind: "fetched"; url; package; from: "catalog" }`.
 
 ### `init(): Promise<void>`

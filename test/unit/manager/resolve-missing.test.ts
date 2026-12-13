@@ -41,10 +41,10 @@ const tarOf = (files: Record<string, string>): Uint8Array => {
     return out;
 };
 
-const packageTgz = (name: string, version: string, url: string): Uint8Array =>
+const packageTgz = (name: string, version: string, url: string, fhirVersions = ["4.0.1"]): Uint8Array =>
     gzipSync(
         tarOf({
-            "package/package.json": JSON.stringify({ name, version, fhirVersions: ["4.0.1"] }),
+            "package/package.json": JSON.stringify({ name, version, fhirVersions }),
             "package/.index.json": JSON.stringify({
                 "index-version": 1,
                 files: [
@@ -69,16 +69,23 @@ const packageTgz = (name: string, version: string, url: string): Uint8Array =>
         }),
     );
 
-type Served = { catalog: Record<string, unknown[]>; files: Record<string, Uint8Array> };
+type Served = {
+    catalog: Record<string, unknown[]>;
+    files: Record<string, Uint8Array>;
+    catalogDown?: boolean;
+    onFile?: (url: string) => void;
+};
 const server = (served: Served) => {
     const requests: string[] = [];
     const fakeFetch = (async (input: string | URL | Request) => {
         const url = String(input instanceof Request ? input.url : input);
         requests.push(url);
         if (url.startsWith(`${CATALOG}/catalog?canonical=`)) {
+            if (served.catalogDown) return new Response("busy", { status: 503 });
             const canonical = decodeURIComponent(url.slice(`${CATALOG}/catalog?canonical=`.length));
             return new Response(JSON.stringify(served.catalog[canonical] ?? []), { status: 200 });
         }
+        served.onFile?.(url);
         const bytes = served.files[url];
         return bytes ? new Response(bytes, { status: 200 }) : new Response("not found", { status: 404 });
     }) as typeof globalThis.fetch;
@@ -126,9 +133,15 @@ describe("resolveMissing", () => {
 
     test("without resolveMissing nothing is asked: the url is not resolved", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
-        await m.init();
-        await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
+        const original = globalThis.fetch;
+        globalThis.fetch = s.fetch;
+        try {
+            const m = CanonicalManager({ packages: [], workingDir: dir() });
+            await m.init();
+            await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
+        } finally {
+            globalThis.fetch = original;
+        }
         expect(s.requests).toEqual([]);
     });
 
@@ -192,7 +205,8 @@ describe("resolveMissing", () => {
         });
         await m.init();
         await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
-        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual([]);
+        // Nothing can be installed, so the catalog is not asked either.
+        expect(s.requests).toEqual([]);
     });
 
     test("only another FHIR version or the core: nothing is installed", async () => {
@@ -222,5 +236,214 @@ describe("resolveMissing", () => {
         await expect(m.resolveEntry("Patient")).rejects.toThrow();
         await expect(m.resolveEntry("urn:uuid:1")).rejects.toThrow();
         expect(s.requests).toEqual([]);
+    });
+
+    const missingDir = (wd: string) => path.join(wd, "resolve-missing");
+    const filesIn = async (d: string) => (await fs.readdir(d).catch(() => [] as string[])).sort();
+    const fetched = (m: { report(): unknown[] }) =>
+        m.report().filter((e) => (e as { kind: string }).kind === "fetched");
+
+    test("a version asked for: that version is installed, and the answer passes the filters", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const entry = await m.resolveEntry(PROFILE, { version: "1.0.0" });
+        expect(entry.package).toEqual({ name: "example.fetched", version: "1.0.0" });
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/f-1.0.0.tgz"]);
+    });
+
+    test("a version nobody has: an error, nothing kept or reported, and the url without a version still resolves", async () => {
+        const s = server(twoVersions());
+        const wd = dir();
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE, { version: "3.0.0" })).rejects.toThrow();
+        expect(fetched(m)).toEqual([]);
+        expect(await filesIn(missingDir(wd))).toEqual([]);
+        expect(await m.searchEntries({ url: PROFILE })).toEqual([]);
+        // The miss was of that version only.
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+        expect(fetched(m)).toHaveLength(1);
+    });
+
+    test("with a source context: the catalog is asked once and one package installed", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const entry = await m.resolveEntry(PROFILE, {
+            sourceContext: { package: { name: "example.user", version: "1.0.0" } },
+        });
+        expect(entry.package?.version).toBe("2.0.0");
+        expect(s.requests.filter((u) => u.includes("/catalog?"))).toHaveLength(1);
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toHaveLength(1);
+        expect(fetched(m)).toHaveLength(1);
+    });
+
+    test("a package that is not the one the catalog named is not installed, and its file is not kept", async () => {
+        const served = twoVersions();
+        // Another name with the same version: the name alone tells it apart.
+        served.files["https://cdn.test/f-2.0.0.tgz"] = packageTgz("example.other", "2.0.0", PROFILE);
+        const s = server(served);
+        const wd = dir();
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const entry = await m.resolveEntry(PROFILE);
+        expect(entry.package).toEqual({ name: "example.fetched", version: "1.0.0" });
+        expect(await filesIn(missingDir(wd))).toEqual(["example.fetched-1.0.0.tgz"]);
+        expect((await m.packages()).map((p) => p.name)).not.toContain("example.other");
+        expect(fetched(m)).toEqual([
+            { kind: "fetched", url: PROFILE, package: { name: "example.fetched", version: "1.0.0" }, from: "catalog" },
+        ]);
+    });
+
+    test("a package of another version than the catalog named is not installed", async () => {
+        const served = twoVersions();
+        served.files["https://cdn.test/f-2.0.0.tgz"] = packageTgz("example.fetched", "2.0.1", PROFILE);
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("1.0.0");
+        expect((await m.packages()).map((p) => `${p.name}#${p.version}`)).not.toContain("example.fetched#2.0.1");
+    });
+
+    test("a broken archive is skipped and not kept", async () => {
+        const served = twoVersions();
+        served.files["https://cdn.test/f-2.0.0.tgz"] = gzipSync(new TextEncoder().encode("not a tar"));
+        const s = server(served);
+        const wd = dir();
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: wd,
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("1.0.0");
+        expect(await filesIn(missingDir(wd))).toEqual(["example.fetched-1.0.0.tgz"]);
+    });
+
+    test("a package of another FHIR version inside, or a catalog entry without one, is not taken", async () => {
+        const served = twoVersions();
+        // The package holds the url, but says it is for FHIR 5.0.
+        served.files["https://cdn.test/f-2.0.0.tgz"] = packageTgz("example.fetched", "2.0.0", PROFILE, ["5.0.0"]);
+        served.catalog[PROFILE] = [
+            ...(served.catalog[PROFILE] as unknown[]),
+            { name: "example.noversion", version: "9.9.9", url: "https://cdn.test/nv.tgz" },
+        ];
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("1.0.0");
+        expect((await m.packages()).map((p) => `${p.name}#${p.version}`)).not.toContain("example.fetched#2.0.0");
+        expect(s.requests).not.toContain("https://cdn.test/nv.tgz");
+    });
+
+    test("two questions at once: one catalog request, one install, one report", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
+        });
+        await m.init();
+        const [a, b] = await Promise.all([m.resolveEntry(PROFILE), m.resolveEntry(PROFILE)]);
+        expect(a.package?.version).toBe("2.0.0");
+        expect(b.package?.version).toBe("2.0.0");
+        expect(s.requests).toHaveLength(2);
+        expect(fetched(m)).toHaveLength(1);
+    });
+
+    test("a reader during an install waits for it instead of failing", async () => {
+        const served = twoVersions();
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        // Asked while the package is being downloaded, before the index is rebuilt.
+        let searching: Promise<unknown[]> | undefined;
+        served.onFile = () => {
+            searching ??= m.searchEntries({ url: PROFILE });
+        };
+        await m.resolveEntry(PROFILE);
+        expect(searching).toBeDefined();
+        expect(await searching).toHaveLength(1);
+    });
+
+    test("a failed download costs one of maxInstalls", async () => {
+        const served = twoVersions();
+        delete served.files["https://cdn.test/f-2.0.0.tgz"];
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/f-2.0.0.tgz"]);
+    });
+
+    test("a catalog that does not answer is not remembered as an absence", async () => {
+        const served = twoVersions();
+        served.catalogDown = true;
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        served.catalogDown = false;
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+    });
+
+    test("a pre-release is older than its release", async () => {
+        const served = twoVersions();
+        served.catalog[PROFILE] = [
+            {
+                name: "example.fetched",
+                version: "1.0.0-beta",
+                fhirVersion: "4.0.1",
+                url: "https://cdn.test/f-beta.tgz",
+            },
+            { name: "example.fetched", version: "1.0.0", fhirVersion: "4.0.1", url: "https://cdn.test/f-1.0.0.tgz" },
+        ];
+        served.files["https://cdn.test/f-beta.tgz"] = packageTgz("example.fetched", "1.0.0-beta", PROFILE);
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("1.0.0");
+        expect(s.requests).not.toContain("https://cdn.test/f-beta.tgz");
     });
 });

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
+import { gunzipSync } from "node:zlib";
 import {
     cacheRecordPaths,
     calculatePackageLockHash,
@@ -71,18 +72,91 @@ const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/;
 
 const majorMinor = (v: string): string => v.split(".").slice(0, 2).join(".");
 
+// semver order: numbers compare as numbers, a pre-release is lower than its release.
+const compareIds = (x: string, y: string): number => {
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return Number(x) - Number(y);
+    if (nx) return -1;
+    if (ny) return 1;
+    if (x === y) return 0;
+    return x < y ? -1 : 1;
+};
+
 const compareVersions = (a: string, b: string): number => {
-    const pa = a.split(/[.-]/);
-    const pb = b.split(/[.-]/);
+    const split = (v: string): [string[], string[]] => {
+        const core = v.split("+")[0] ?? "";
+        const dash = core.indexOf("-");
+        const main = dash < 0 ? core : core.slice(0, dash);
+        const pre = dash < 0 ? "" : core.slice(dash + 1);
+        return [main.split("."), pre === "" ? [] : pre.split(".")];
+    };
+    const [ma, pa] = split(a);
+    const [mb, pb] = split(b);
+    for (let i = 0; i < Math.max(ma.length, mb.length); i++) {
+        const c = compareIds(ma[i] ?? "0", mb[i] ?? "0");
+        if (c !== 0) return c;
+    }
+    if (pa.length === 0 || pb.length === 0) return pb.length - pa.length;
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-        const x = pa[i] ?? "";
-        const y = pb[i] ?? "";
-        const nx = Number(x);
-        const ny = Number(y);
-        const c = Number.isFinite(nx) && Number.isFinite(ny) && x !== "" && y !== "" ? nx - ny : x.localeCompare(y);
+        const x = pa[i];
+        const y = pb[i];
+        if (x === undefined) return -1;
+        if (y === undefined) return 1;
+        const c = compareIds(x, y);
         if (c !== 0) return c;
     }
     return 0;
+};
+
+// The package.json inside a .tgz, read without installing it; undefined when it is not a package.
+const MAX_UNPACKED = 512 * 1024 * 1024;
+const packageJsonOfTgz = (bytes: Uint8Array): Record<string, unknown> | undefined => {
+    let tar: Uint8Array;
+    try {
+        tar = new Uint8Array(gunzipSync(bytes, { maxOutputLength: MAX_UNPACKED }));
+    } catch {
+        return undefined;
+    }
+    const dec = new TextDecoder();
+    const field = (at: number, length: number): string => {
+        const raw = tar.subarray(at, at + length);
+        const end = raw.indexOf(0);
+        return dec.decode(end < 0 ? raw : raw.subarray(0, end));
+    };
+    let offset = 0;
+    let longName: string | undefined;
+    while (offset + 512 <= tar.length) {
+        if (tar.subarray(offset, offset + 512).every((b) => b === 0)) break;
+        const sizeText = field(offset + 124, 12).trim();
+        if (!/^[0-7]+$/.test(sizeText)) return undefined;
+        const size = Number.parseInt(sizeText, 8);
+        const start = offset + 512;
+        if (!Number.isSafeInteger(size) || size < 0 || start + size > tar.length) return undefined;
+        const type = String.fromCharCode(tar[offset + 156] ?? 0);
+        let name = field(offset, 100);
+        if (field(offset + 257, 5) === "ustar") {
+            const prefix = field(offset + 345, 155);
+            if (prefix) name = `${prefix}/${name}`;
+        }
+        if (longName !== undefined) {
+            name = longName;
+            longName = undefined;
+        }
+        const data = tar.subarray(start, start + size);
+        if (type === "L") {
+            longName = dec.decode(data).replace(/\0+$/, "");
+        } else if ((type === "0" || type === "\0") && name === "package/package.json") {
+            try {
+                const json = JSON.parse(dec.decode(data));
+                return json && typeof json === "object" && !Array.isArray(json) ? json : undefined;
+            } catch {
+                return undefined;
+            }
+        }
+        offset = start + Math.ceil(size / 512) * 512;
+    }
+    return undefined;
 };
 
 const createReportSink = (): { sink: PatchReportSink; entries: ReportEntry[] } => {
@@ -241,8 +315,28 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const { sink: reportSink, entries: reportEntries } = createReportSink();
     // What resolveMissing installed: kept across rebuilds (destroy() clears reportEntries).
     const fetchedEntries: ReportEntry[] = [];
-    const missingUrls = new Set<string>();
+    // A question resolveMissing could not answer (url + version + package + context): not asked again.
+    const missingKeys = new Set<string>();
     let installsLeft = config.resolveMissing?.maxInstalls ?? 10;
+    // resolveMissing changes the index one install at a time; readers wait while one runs.
+    let mutation: Promise<void> = Promise.resolve();
+    let mutating = 0;
+    const settled = async (): Promise<void> => {
+        while (mutating > 0) await mutation;
+    };
+    const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
+        mutating += 1;
+        const run = mutation.then(work);
+        mutation = run
+            .then(
+                () => undefined,
+                () => undefined,
+            )
+            .finally(() => {
+                mutating -= 1;
+            });
+        return run;
+    };
     const effectivePatches = resolveEffectivePatch(config);
 
     const installConfiguredLocalPackages = async (npmPackagePath: string): Promise<void> => {
@@ -457,54 +551,43 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return packageRefToPackageMeta();
     };
 
-    const resolveEntry = async (
-        canonicalUrl: string,
-        options?: {
-            package?: string;
-            version?: string;
-            sourceContext?: SourceContext;
-        },
-    ): Promise<IndexEntry> => {
+    type LookupOptions = { package?: string; version?: string; sourceContext?: SourceContext };
+
+    // The index alone, with the filters of the question; nothing is installed here.
+    const pickEntry = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined => {
+        let filtered = [...(cache.entries[canonicalUrl] || [])];
+        if (options?.package) filtered = filtered.filter((e) => e.package?.name === options.package);
+        if (options?.version) filtered = filtered.filter((e) => e.version === options.version);
+        return filtered[0];
+    };
+
+    const findEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
+        const entry = pickEntry(canonicalUrl, options);
+        if (!entry) throw new Error(`No matching resource found for ${canonicalUrl}`);
+        return entry;
+    };
+
+    const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> => {
+        if (options?.sourceContext) {
+            const contextResolved = await resolveWithContext(canonicalUrl, options.sourceContext, cache, findEntry);
+            if (contextResolved) return contextResolved;
+        }
+        return pickEntry(canonicalUrl, options);
+    };
+
+    const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
+        await settled();
         ensureInitialized();
 
-        if (options?.sourceContext) {
-            const contextResolved = await resolveWithContext(canonicalUrl, options.sourceContext, cache, resolveEntry);
-            if (contextResolved) {
-                return contextResolved;
-            }
+        let found = await lookupEntry(canonicalUrl, options);
+        if (!found && config.resolveMissing && (await installMissingOnce(canonicalUrl, options))) {
+            found = await lookupEntry(canonicalUrl, options);
         }
-
-        let entries = cache.entries[canonicalUrl] || [];
-
-        if (entries.length === 0 && config.resolveMissing) {
-            if (await installMissing(canonicalUrl, options?.sourceContext)) {
-                entries = cache.entries[canonicalUrl] || [];
-            }
-        }
-
-        if (entries.length === 0) {
+        if (found) return found;
+        if ((cache.entries[canonicalUrl] || []).length === 0) {
             throw new Error(`Cannot resolve canonical URL: ${canonicalUrl}`);
         }
-
-        let filtered = [...entries];
-
-        if (options?.package) {
-            filtered = filtered.filter((e) => e.package?.name === options.package);
-        }
-
-        if (options?.version) {
-            filtered = filtered.filter((e) => e.version === options.version);
-        }
-
-        if (filtered.length === 0) {
-            throw new Error(`No matching resource found for ${canonicalUrl} with given options`);
-        }
-
-        const result = filtered[0];
-        if (!result) {
-            throw new Error(`No matching resource found for ${canonicalUrl}`);
-        }
-        return result;
+        throw new Error(`No matching resource found for ${canonicalUrl} with given options`);
     };
 
     const resolve = async (
@@ -520,6 +603,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
 
     const read = async (reference: Reference): Promise<Resource> => {
+        await settled();
         ensureInitialized();
 
         const metadata = cache.referenceManager.get(reference.id);
@@ -558,6 +642,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         version?: string;
         package?: PackageId;
     }): Promise<IndexEntry[]> => {
+        await settled();
         ensureInitialized();
 
         let results: IndexEntry[] = [];
@@ -677,44 +762,78 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return results;
     };
 
-    // resolveMissing: the catalog names packages that hold the url; the first that installs and
-    // then has the url wins. A url found nowhere is remembered and not asked again.
-    const installMissing = async (canonicalUrl: string, sourceContext?: SourceContext): Promise<boolean> => {
+    // resolveMissing: the catalog names packages that hold the url. A candidate is checked
+    // (name, version, FHIR version of its package.json) before it is installed, installed, and
+    // kept only when the question — with all its filters — is then answered; otherwise the
+    // install is undone. Each download costs one of maxInstalls, reserved before it starts.
+    const missingKeyOf = (canonicalUrl: string, options?: LookupOptions): string =>
+        JSON.stringify([
+            canonicalUrl,
+            options?.version ?? "",
+            options?.package ?? "",
+            options?.sourceContext?.package
+                ? `${options.sourceContext.package.name}#${options.sourceContext.package.version}`
+                : "",
+        ]);
+
+    const installMissingOnce = (canonicalUrl: string, options?: LookupOptions): Promise<boolean> => {
         const rm = config.resolveMissing;
-        if (!rm || missingUrls.has(canonicalUrl) || !/^https?:\/\//.test(canonicalUrl)) return false;
+        if (!rm || !/^https?:\/\//.test(canonicalUrl)) return Promise.resolve(false);
+        const key = missingKeyOf(canonicalUrl, options);
+        if (missingKeys.has(key)) return Promise.resolve(false);
+        // Installs run one at a time; the same question asked twice at once finds, after
+        // waiting, what the first one installed, and asks nothing.
+        return exclusive(async () => {
+            if (await lookupEntry(canonicalUrl, options)) return true;
+            if (missingKeys.has(key)) return false;
+            return installMissing(canonicalUrl, options, key);
+        });
+    };
+
+    const installMissing = async (
+        canonicalUrl: string,
+        options: LookupOptions | undefined,
+        key: string,
+    ): Promise<boolean> => {
+        const rm = config.resolveMissing;
+        if (!rm || installsLeft <= 0) return false;
         const doFetch = rm.fetch ?? globalThis.fetch;
         const catalog = rm.catalog.replace(/\/+$/, "");
-        let found: CatalogEntry[] = [];
+        let body: unknown;
         try {
             const res = await doFetch(`${catalog}/catalog?canonical=${encodeURIComponent(canonicalUrl)}`, {
                 headers: { Accept: "application/json" },
             });
-            const body = res.ok ? await res.json() : [];
-            found = Array.isArray(body) ? (body as CatalogEntry[]) : [];
+            // A catalog that does not answer is not an answer: nothing is remembered.
+            if (!res.ok) return false;
+            body = await res.json();
         } catch {
-            found = [];
+            return false;
         }
+        if (!Array.isArray(body)) return false;
         const fhir = majorMinor(rm.fhirVersion);
-        const candidates = found.filter(
+        const candidates = (body as CatalogEntry[]).filter(
             (e) =>
                 typeof e?.name === "string" &&
                 typeof e?.version === "string" &&
+                typeof e?.fhirVersion === "string" &&
                 !CORE_PACKAGE.test(e.name) &&
-                (e.fhirVersion === undefined || majorMinor(String(e.fhirVersion)) === fhir),
+                majorMinor(e.fhirVersion) === fhir &&
+                (!options?.package || e.name === options.package),
         );
-        const pinned = sourceContext?.package
-            ? (cache.packages[sourceContext.package.name]?.packageJson?.dependencies as
-                  | Record<string, string>
-                  | undefined)
+        const context = options?.sourceContext?.package;
+        const pinned = context
+            ? (cache.packages[context.name]?.packageJson?.dependencies as Record<string, string> | undefined)
             : undefined;
-        candidates.sort((a, b) => {
-            const ap = pinned?.[a.name] === a.version ? 1 : 0;
-            const bp = pinned?.[b.name] === b.version ? 1 : 0;
-            return bp - ap || compareVersions(b.version, a.version);
-        });
+        const rank = (e: CatalogEntry): number =>
+            (pinned?.[e.name] === e.version ? 2 : 0) + (options?.version && e.version === options.version ? 1 : 0);
+        candidates.sort((a, b) => rank(b) - rank(a) || compareVersions(b.version, a.version));
+
+        const dir = Path.join(workingDir, "resolve-missing");
         for (const candidate of candidates) {
-            if (installsLeft <= 0) break;
+            if (installsLeft <= 0) return false;
             if (cache.packages[candidate.name]?.id?.version === candidate.version) continue;
+            installsLeft -= 1;
             const tgzUrl = candidate.url ?? `${catalog}/${candidate.name}/${candidate.version}`;
             let bytes: Uint8Array;
             try {
@@ -724,23 +843,39 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             } catch {
                 continue;
             }
-            installsLeft -= 1;
-            const dir = Path.join(workingDir, "resolve-missing");
+            const pkg = packageJsonOfTgz(bytes);
+            const fhirVersions = Array.isArray(pkg?.fhirVersions) ? (pkg.fhirVersions as unknown[]) : [];
+            if (
+                pkg?.name !== candidate.name ||
+                pkg?.version !== candidate.version ||
+                !fhirVersions.some((v) => typeof v === "string" && majorMinor(v) === fhir)
+            ) {
+                continue;
+            }
             await ensureDir(dir);
-            const archivePath = Path.join(dir, `${candidate.name}-${candidate.version}.tgz`);
+            const archivePath = Path.resolve(Path.join(dir, `${candidate.name}-${candidate.version}.tgz`));
             await afs.writeFile(archivePath, bytes);
+            const specsBefore = [...packageSpecs];
+            const undo = async (): Promise<void> => {
+                packageSpecs.splice(0, packageSpecs.length, ...specsBefore);
+                pathPackageMeta.delete(archivePath);
+                await afs.rm(archivePath, { force: true });
+                await rebuildWithCurrentConfig();
+            };
             let id: PackageId;
             try {
                 id = await addTgzPackage({ archivePath });
             } catch {
+                await undo();
                 continue;
             }
-            if ((cache.entries[canonicalUrl] || []).length > 0) {
+            if (await lookupEntry(canonicalUrl, options)) {
                 fetchedEntries.push({ kind: "fetched", url: canonicalUrl, package: id, from: "catalog" });
                 return true;
             }
+            await undo();
         }
-        missingUrls.add(canonicalUrl);
+        missingKeys.add(key);
         return false;
     };
 
