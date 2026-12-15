@@ -1,5 +1,6 @@
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
+import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
 import { isPathSpec, parsePackageRef } from "./manager/package-spec.js";
 import { installPackages } from "./package.js";
@@ -34,7 +35,7 @@ export const installTgzPackage = async (
     registry?: string,
 ): Promise<PackageId> => {
     if (!(await fileExists(archivePath))) {
-        throw new Error(`TGZ archive not found: ${archivePath}`);
+        throw new FcmError("INSTALL_FAILED", `TGZ archive not found: ${archivePath}`);
     }
 
     await installPackages([archivePath], destPath, packageManager, registry);
@@ -74,7 +75,7 @@ export const installTgzPackage = async (
         }
     }
 
-    throw new Error(`Failed to identify installed package from tgz: ${archivePath}`);
+    throw new FcmError("INSTALL_FAILED", `Failed to identify installed package from tgz: ${archivePath}`);
 };
 
 const generateIndexJson = async (targetPath: string): Promise<void> => {
@@ -115,7 +116,7 @@ const generateIndexJson = async (targetPath: string): Promise<void> => {
     }
 
     if (files.length === 0) {
-        throw new Error(`No valid FHIR resources found in folder: ${targetPath}`);
+        throw new FcmError("INSTALL_FAILED", `No valid FHIR resources found in folder: ${targetPath}`);
     }
 
     const indexFile: IndexFile = {
@@ -130,7 +131,7 @@ export const installLocalFolder = async (config: LocalPackageConfig, destPath: s
     const { name, version, path: sourcePath } = config;
 
     if (!(await fileExists(sourcePath))) {
-        throw new Error(`Local package folder not found: ${sourcePath}`);
+        throw new FcmError("INSTALL_FAILED", `Local package folder not found: ${sourcePath}`);
     }
 
     const nodeModulesPath = Path.join(destPath, "node_modules");

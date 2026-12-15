@@ -550,6 +550,9 @@ messages are as before.
 | `PACKAGE_NOT_FOUND` | a package that is not installed (`packageJson()`, a dependency of the cache) |
 | `INVALID_CONFIG` | the configuration contradicts itself |
 | `NO_PACKAGE_MANAGER` | neither bun nor npm is found and `packageManager` is not set |
+| `INSTALL_FAILED` | a package could not be installed: the `.tgz` or folder is missing, holds no FHIR resources, or bun / npm failed (`cause` holds the original error) |
+| `INVALID_PACKAGE_REF` | a package reference is not `name@version` (or a path) |
+| `NOT_SUPPORTED` | `addPackages` / `addTgzPackage` / `addLocalPackage` of a manager in memory (`createMemoryManager`) |
 
 ```typescript
 import { isNotFound } from '@atomic-ehr/fhir-canonical-manager';
@@ -683,6 +686,36 @@ Cleans up resources and clears cache from memory (disk cache persists).
 
 ```typescript
 await manager.destroy();
+```
+
+### A manager in memory: `createMemoryManager(config)`
+
+The same interface over resources you already hold — for tests, and for callers that need
+no disk and no network. It chooses an entry for a url exactly as `CanonicalManager` does
+(`package` and `version` filter; `sourceContext` puts an entry of its own package first;
+otherwise the first entry), and throws the same `FcmError` codes (`NOT_FOUND`, `NO_MATCH`,
+`INVALID_REFERENCE`, `PACKAGE_NOT_FOUND`). Installing (`addPackages`, `addTgzPackage`,
+`addLocalPackage`) is `NOT_SUPPORTED`; a resource without `resourceType` is `INVALID_CONFIG`
+when the manager is created. `read` and `resolve` give a copy.
+
+```typescript
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+
+const manager = createMemoryManager({
+    packages: [
+        {
+            name: 'my.ig',
+            version: '1.0.0',
+            dependencies: { 'hl7.fhir.r4.core': '4.0.1' },
+            resources: [myProfile, myExtension],
+        },
+    ],
+});
+await manager.init(); // nothing to install; returns the packages
+
+const profile = await manager.resolve('http://example.org/StructureDefinition/my-patient');
+const entry = await manager.resolveEntry('http://example.org/StructureDefinition/my-patient');
+// entry.package → { name: 'my.ig', version: '1.0.0' }
 ```
 
 ## CLI Reference

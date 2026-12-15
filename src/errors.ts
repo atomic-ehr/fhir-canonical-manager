@@ -21,7 +21,12 @@ export type FcmErrorCode =
     /** Neither bun nor npm is available, and `Config.packageManager` is not set. */
     | "NO_PACKAGE_MANAGER"
     /** The manager does not do this (a manager in memory installs nothing). */
-    | "NOT_SUPPORTED";
+    | "NOT_SUPPORTED"
+    /** A package could not be installed: the archive or folder is missing, holds no FHIR
+     * resources, or the package manager failed (`cause` holds the original error). */
+    | "INSTALL_FAILED"
+    /** A package reference is not `name@version` (or a path). */
+    | "INVALID_PACKAGE_REF";
 
 export class FcmError extends Error {
     readonly code: FcmErrorCode;

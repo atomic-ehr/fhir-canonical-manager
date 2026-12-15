@@ -103,6 +103,25 @@ describe("errors carry a stable code", () => {
         test("packageJson() of a package that is not installed: PACKAGE_NOT_FOUND", async () => {
             expect(isFcmError(await caught(m.packageJson("no.such.pkg")), "PACKAGE_NOT_FOUND")).toBe(true);
         });
+
+        test("addTgzPackage of a missing archive: INSTALL_FAILED", async () => {
+            const e = await caught(m.addTgzPackage({ archivePath: path.join(tmpRoot, "missing.tgz") }));
+            expect(isFcmError(e, "INSTALL_FAILED")).toBe(true);
+            expect((e as Error).message).toStartWith("TGZ archive not found:");
+        });
+
+        test("addLocalPackage of a missing folder: INSTALL_FAILED", async () => {
+            const e = await caught(
+                m.addLocalPackage({ name: "gone.pkg", version: "1.0.0", path: path.join(tmpRoot, "no-such-folder") }),
+            );
+            expect(isFcmError(e, "INSTALL_FAILED")).toBe(true);
+        });
+    });
+
+    test("a package reference that is not name@version: INVALID_PACKAGE_REF", async () => {
+        const { parsePackageRef } = await import("../../../src/manager/package-spec");
+        const e = await caught(Promise.resolve().then(() => parsePackageRef("   ")));
+        expect(isFcmError(e, "INVALID_PACKAGE_REF")).toBe(true);
     });
 
     test("isFcmError and isNotFound on other errors: false", () => {

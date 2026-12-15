@@ -941,6 +941,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             ...config,
             path: Path.resolve(config.path),
         };
+        // Before the source is hashed: a missing folder is an install failure, not ENOENT.
+        if (!(await fileExists(normalizedConfig.path))) {
+            throw new FcmError("INSTALL_FAILED", `Local package folder not found: ${normalizedConfig.path}`);
+        }
 
         const cacheKeyPart = await createLocalCacheKeyPart(normalizedConfig);
         const entry: LocalPackageEntry = {

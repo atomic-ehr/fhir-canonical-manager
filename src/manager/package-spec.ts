@@ -1,4 +1,5 @@
 import * as Path from "node:path";
+import { FcmError } from "../errors.js";
 import type { PackageId } from "../types/index.js";
 
 export const isPathSpec = (spec: string): boolean => {
@@ -15,7 +16,7 @@ export const normalizePackageSpec = (spec: string): string => {
 export const parsePackageRef = (pkgRef: string): PackageId => {
     const trimmed = pkgRef.trim();
     if (!trimmed) {
-        throw new Error(`Invalid FHIR package meta: ${pkgRef}`);
+        throw new FcmError("INVALID_PACKAGE_REF", `Invalid FHIR package meta: ${pkgRef}`);
     }
     const atIndex = trimmed.lastIndexOf("@");
     if (atIndex > 0) {

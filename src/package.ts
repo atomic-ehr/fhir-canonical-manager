@@ -7,6 +7,7 @@ import { type ExecOptions, exec, execSync } from "node:child_process";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { promisify } from "node:util";
+import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
 import { applyPatches } from "./patches.js";
 import type { PackageJson, PackageManager, PackageName, PackagePatch, PatchReportSink } from "./types/index.js";
@@ -173,7 +174,7 @@ export const installPackages = async (
         }
 
         if (!isValidPackageRef(pkg)) {
-            throw new Error(`Invalid package reference: ${pkg}`);
+            throw new FcmError("INVALID_PACKAGE_REF", `Invalid package reference: ${pkg}`);
         }
 
         try {
@@ -200,7 +201,8 @@ export const installPackages = async (
             }
         } catch (err) {
             console.error(`Failed to install package ${pkg}:`, err);
-            throw err;
+            if (err instanceof FcmError) throw err;
+            throw new FcmError("INSTALL_FAILED", `Failed to install package ${pkg}: ${err}`, { cause: err });
         }
     };
 
