@@ -58,7 +58,12 @@ type LookupOptions = { package?: string; version?: string; sourceContext?: Sourc
 
 type Held = { entry: IndexEntry; resource: Resource };
 
+// Each memory manager names its entries in a space of its own: two managers (or a manager and
+// a layer of resources over another one) never share a reference id.
+let managers = 0;
+
 export function createMemoryManager(input: MemoryManagerConfig | MemoryResources): CanonicalManager {
+    const space = `memory-${++managers}`;
     const config: MemoryManagerConfig =
         Array.isArray(input) || input instanceof Map
             ? { packages: [{ ...MEMORY_PACKAGE, resources: memoryResourceList(input) }] }
@@ -88,7 +93,7 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             }
             // A reference id of its own for every entry — never the id of the resource, which two
             // resources of one package may share (or one may lack and another spell as its index).
-            const refId = `${pkg.name}#${pkg.version}/${resourceType}/${seq++}`;
+            const refId = `${space}/${pkg.name}#${pkg.version}/${resourceType}/${seq++}`;
             const str = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : undefined);
             const entry: IndexEntry = {
                 id: refId,
@@ -201,8 +206,6 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     };
 }
 
-const MEMORY_ID_PREFIX = `${MEMORY_PACKAGE.name}#${MEMORY_PACKAGE.version}/`;
-
 /**
  * A manager whose own resources (held in memory, as one package `MEMORY_PACKAGE`) are looked
  * in first, then `next`. A question that names another package, or a version they do not
@@ -210,7 +213,20 @@ const MEMORY_ID_PREFIX = `${MEMORY_PACKAGE.name}#${MEMORY_PACKAGE.version}/`;
  */
 export function withMemoryResources(next: CanonicalManager, resources: MemoryResources): CanonicalManager {
     const memory = createMemoryManager(resources);
+    // The reference ids of the resources in memory: a read is routed by them, never by a prefix
+    // another manager could share.
+    const own = new Set<string>();
+    const ready = memory.searchEntries({}).then((entries) => {
+        for (const e of entries) own.add(e.id);
+    });
+    // As the manager it wraps: nothing is answered before init().
+    let initialized = false;
+    const ensureInitialized = async () => {
+        if (!initialized) throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
+        await ready;
+    };
     const resolveEntry: CanonicalManager["resolveEntry"] = async (url, options) => {
+        await ensureInitialized();
         try {
             return await memory.resolveEntry(url, options);
         } catch {
@@ -218,28 +234,37 @@ export function withMemoryResources(next: CanonicalManager, resources: MemoryRes
             return next.resolveEntry(url, options);
         }
     };
-    const read: CanonicalManager["read"] = (reference) =>
-        reference.id.startsWith(MEMORY_ID_PREFIX) ? memory.read(reference) : next.read(reference);
+    const read: CanonicalManager["read"] = async (reference) => {
+        await ensureInitialized();
+        return own.has(reference.id) ? memory.read(reference) : next.read(reference);
+    };
     const searchEntries: CanonicalManager["searchEntries"] = async (params) => [
-        ...(await memory.searchEntries(params)),
+        ...(await ensureInitialized().then(() => memory.searchEntries(params))),
         ...(await next.searchEntries(params)),
     ];
     return {
         ...next,
-        init: async () => ({ ...(await memory.init()), ...(await next.init()) }),
-        packages: async () => [...(await memory.packages()), ...(await next.packages())],
+        init: async () => {
+            const packages = { ...(await memory.init()), ...(await next.init()) };
+            initialized = true;
+            return packages;
+        },
+        packages: async () => {
+            await ensureInitialized();
+            return [...(await memory.packages()), ...(await next.packages())];
+        },
         resolveEntry,
         resolve: async (url, options) => read(await resolveEntry(url, options)),
         read,
         searchEntries,
         search: async (params) => Promise.all((await searchEntries(params)).map((e) => read(e))),
         smartSearch: async (terms, filters) => [
-            ...(await memory.smartSearch(terms, filters)),
+            ...(await ensureInitialized().then(() => memory.smartSearch(terms, filters))),
             ...(await next.smartSearch(terms, filters)),
         ],
         getSearchParametersForResource: async (resourceType) =>
             [
-                ...(await memory.getSearchParametersForResource(resourceType)),
+                ...(await ensureInitialized().then(() => memory.getSearchParametersForResource(resourceType))),
                 ...(await next.getSearchParametersForResource(resourceType)),
             ].sort((a, b) => (a.code || "").localeCompare(b.code || "")),
         packageJson: (name) => (name === MEMORY_PACKAGE.name ? memory.packageJson(name) : next.packageJson(name)),

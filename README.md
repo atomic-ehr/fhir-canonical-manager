@@ -736,8 +736,10 @@ above) in memory as the package `#memory@0`, looked in first: a url they have is
 from them; a url they do not have — or a question that names another package, or a version
 they do not hold — goes on to the installed packages. An error of the installed packages is
 thrown as it is. `searchEntries`, `search`, `smartSearch`, `packages` and
-`getSearchParametersForResource` see both. The same over any manager:
-`withMemoryResources(manager, resources)`.
+`getSearchParametersForResource` see both. As with the installed packages, nothing is
+answered before `init()` (`NOT_INITIALIZED`). Every memory manager names its entries in a
+reference-id space of its own, so layers never mix up their resources. The same over any
+manager: `withMemoryResources(manager, resources)`.
 
 ```typescript
 const manager = CanonicalManager({

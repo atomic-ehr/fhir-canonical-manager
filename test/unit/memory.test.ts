@@ -187,10 +187,14 @@ describe("resources given without a package", () => {
 
 describe("withMemoryResources: resources in memory, looked in first, then the manager", () => {
     const Q = "http://example.org/StructureDefinition/Q";
-    const own = () => withMemoryResources(manager(), [sd(P, "9.0.0"), sd(Q, "1.0.0")]);
+    const own = async () => {
+        const m = withMemoryResources(manager(), [sd(P, "9.0.0"), sd(Q, "1.0.0")]);
+        await m.init();
+        return m;
+    };
 
     test("a url the resources have is answered from them; others from the manager", async () => {
-        const m = own();
+        const m = await own();
         expect((await m.resolveEntry(P)).package).toEqual(MEMORY_PACKAGE);
         expect((await m.resolve(P)).version).toBe("9.0.0");
         expect((await m.resolveEntry(B)).package).toEqual({ name: "base.ig", version: "1.0.0" });
@@ -198,21 +202,21 @@ describe("withMemoryResources: resources in memory, looked in first, then the ma
     });
 
     test("a question that names another package goes to that package only", async () => {
-        const m = own();
+        const m = await own();
         expect((await m.resolveEntry(P, { package: "my.ig" })).package).toEqual({ name: "my.ig", version: "1.0.0" });
         expect((await m.resolve(P, { package: "my.ig" })).version).toBe("1.0.0");
         expect(isNotFound(await caught(m.resolveEntry(B, { package: MEMORY_PACKAGE.name })))).toBe(true);
     });
 
     test("a version the resources do not have falls through to the manager", async () => {
-        const m = own();
+        const m = await own();
         expect((await m.resolveEntry(P, { version: "1.0.0" })).package).toEqual({ name: "my.ig", version: "1.0.0" });
         const error = await caught(m.resolveEntry(Q, { version: "2.0.0" }));
         expect(isFcmError(error, "NOT_FOUND")).toBe(true);
     });
 
     test("read, search, packages and packageJson see both", async () => {
-        const m = own();
+        const m = await own();
         const p = await m.resolveEntry(P);
         expect((await m.read(p)).version).toBe("9.0.0");
         const b = await m.resolveEntry(B);
@@ -235,8 +239,31 @@ describe("withMemoryResources: resources in memory, looked in first, then the ma
             },
         };
         const m = withMemoryResources(broken, [sd(Q, "1.0.0")]);
+        await m.init();
         expect(isFcmError(await caught(m.resolveEntry(P)), "READ_FAILED")).toBe(true);
         expect((await m.resolveEntry(Q)).package).toEqual(MEMORY_PACKAGE);
+    });
+});
+
+describe("withMemoryResources: ids and readiness", () => {
+    test("two memory layers over one another keep their own resources (ids of their own)", async () => {
+        const plain = (url: string) => ({ resourceType: "StructureDefinition", url });
+        const m = withMemoryResources(createMemoryManager([plain("urn:a")]), [plain("urn:b")]);
+        await m.init();
+        expect((await m.resolve("urn:a")).url).toBe("urn:a");
+        expect((await m.resolve("urn:b")).url).toBe("urn:b");
+        expect((await m.search({})).map((r) => r.url).sort()).toEqual(["urn:a", "urn:b"]);
+        const ids = (await m.searchEntries({})).map((e) => e.id);
+        expect(new Set(ids).size).toBe(2);
+    });
+
+    test("before init nothing is answered, a hit as a miss: NOT_INITIALIZED", async () => {
+        const m = withMemoryResources(manager(), [sd(P, "9.0.0")]);
+        expect(isFcmError(await caught(m.resolveEntry(P)), "NOT_INITIALIZED")).toBe(true);
+        expect(isFcmError(await caught(m.resolveEntry(B)), "NOT_INITIALIZED")).toBe(true);
+        expect(isFcmError(await caught(m.searchEntries({})), "NOT_INITIALIZED")).toBe(true);
+        await m.init();
+        expect((await m.resolve(P)).version).toBe("9.0.0");
     });
 });
 
