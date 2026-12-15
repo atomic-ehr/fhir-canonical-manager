@@ -25,7 +25,7 @@ export interface MemoryPackage {
     version: string;
     dependencies?: Record<string, string>;
     /** FHIR resources; each needs `resourceType`, and `url` to be found by canonical url. */
-    resources: Array<Record<string, unknown>>;
+    resources: Record<string, unknown>[];
 }
 
 export interface MemoryManagerConfig {
