@@ -79,6 +79,32 @@ describe("createMemoryManager: a canonical manager over resources in memory", ()
         expect(isNotFound(filtered)).toBe(true);
     });
 
+    test("every entry is its own: resources that share an id, or lack one, are not mixed up", async () => {
+        const vs = (url: string, extra: Record<string, unknown> = {}) => ({ resourceType: "ValueSet", url, ...extra });
+        const m = createMemoryManager({
+            packages: [
+                {
+                    name: "vs.ig",
+                    version: "1.0.0",
+                    resources: [
+                        vs("urn:a"),
+                        vs("urn:b", { id: "0" }),
+                        vs("urn:c", { id: "vs", version: "1" }),
+                        vs("urn:c", { id: "vs", version: "2" }),
+                    ],
+                },
+            ],
+        });
+        expect(((await m.resolve("urn:a")) as { url: string }).url).toBe("urn:a");
+        expect(((await m.resolve("urn:b")) as { url: string }).url).toBe("urn:b");
+        expect(((await m.resolve("urn:c", { version: "1" })) as { version: string }).version).toBe("1");
+        expect(((await m.resolve("urn:c", { version: "2" })) as { version: string }).version).toBe("2");
+        const entry = await m.resolveEntry("urn:c", { version: "1" });
+        expect(((await m.read(entry)) as { version: string }).version).toBe("1");
+        const ids = (await m.searchEntries({})).map((e) => e.id);
+        expect(new Set(ids).size).toBe(ids.length);
+    });
+
     test("read gives a copy: changing it does not change the manager", async () => {
         const m = manager();
         const first = await m.resolve(P);

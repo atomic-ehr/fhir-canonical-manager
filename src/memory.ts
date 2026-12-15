@@ -40,6 +40,7 @@ export function createMemoryManager(config: MemoryManagerConfig): CanonicalManag
     const byUrl = new Map<string, IndexEntry[]>();
     const byId = new Map<string, Held>();
     const all: IndexEntry[] = [];
+    let seq = 0;
     const packageJsons = new Map<PackageName, PackageJson>();
     const ids: PackageId[] = [];
 
@@ -59,8 +60,9 @@ export function createMemoryManager(config: MemoryManagerConfig): CanonicalManag
                     `Resource ${i} of package ${pkg.name}#${pkg.version} has no resourceType`,
                 );
             }
-            // A reference id that is unique across packages, as the disk manager's is.
-            const refId = `${pkg.name}#${pkg.version}/${resourceType}/${typeof raw.id === "string" ? raw.id : i}`;
+            // A reference id of its own for every entry — never the id of the resource, which two
+            // resources of one package may share (or one may lack and another spell as its index).
+            const refId = `${pkg.name}#${pkg.version}/${resourceType}/${seq++}`;
             const str = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : undefined);
             const entry: IndexEntry = {
                 id: refId,
