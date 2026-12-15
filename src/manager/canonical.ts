@@ -15,6 +15,7 @@ import {
     saveCacheRecordToDisk,
 } from "../cache.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
+import { FcmError } from "../errors.js";
 import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder, installTgzPackage } from "../local.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
@@ -53,7 +54,8 @@ const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
     if (config.ignorePackageIndex === undefined) return config.packageIndex ?? "use";
 
     if (config.packageIndex !== undefined) {
-        throw new Error(
+        throw new FcmError(
+            "INVALID_CONFIG",
             "Cannot set both `packageIndex` and the deprecated `ignorePackageIndex`. Use `packageIndex` only.",
         );
     }
@@ -268,7 +270,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const pathPackageMeta = new Map<string, PackageId>();
     const packageManager = config.packageManager ?? detectPackageManager();
     if (!packageManager) {
-        throw new Error("No package manager found. Please install bun or npm, or set Config.packageManager.");
+        throw new FcmError(
+            "NO_PACKAGE_MANAGER",
+            "No package manager found. Please install bun or npm, or set Config.packageManager.",
+        );
     }
     const getCacheKeyPackages = () => {
         const localParts = Array.from(localPackages.values()).map((entry) => entry.cacheKeyPart);
@@ -377,7 +382,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     const ensureInitialized = (): void => {
         if (!initialized) {
-            throw new Error("CanonicalManager not initialized. Call init() first.");
+            throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
         }
     };
 
@@ -404,7 +409,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             for (const [depName, depVersion] of Object.entries(rootPackageDeps)) {
                 if (depVersion === pkgRef) {
                     const packageInfo = cache.packages[depName];
-                    if (!packageInfo) throw new Error(`Package not found: ${depName}`);
+                    if (!packageInfo) throw new FcmError("PACKAGE_NOT_FOUND", `Package not found: ${depName}`);
                     return { name: packageInfo.id.name, version: packageInfo.id.version };
                 }
             }
@@ -604,9 +609,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
         if (found) return found;
         if ((cache.entries[canonicalUrl] || []).length === 0) {
-            throw new Error(`Cannot resolve canonical URL: ${canonicalUrl}`);
+            throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
         }
-        throw new Error(`No matching resource found for ${canonicalUrl} with given options`);
+        throw new FcmError("NO_MATCH", `No matching resource found for ${canonicalUrl} with given options`);
     };
 
     const resolve = async (
@@ -627,7 +632,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
         const metadata = cache.referenceManager.get(reference.id);
         if (!metadata) {
-            throw new Error(`Invalid reference ID: ${reference.id}`);
+            throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${reference.id}`);
         }
 
         try {
@@ -650,7 +655,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
             return resource;
         } catch (err) {
-            throw new Error(`Failed to read resource: ${err}`);
+            throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
         }
     };
 
@@ -910,7 +915,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const packageJson = async (packageName: PackageName): Promise<PackageJson> => {
         ensureInitialized();
         const pkg = cache.packages[packageName];
-        if (!pkg) throw new Error(`Package ${packageName} not found`);
+        if (!pkg) throw new FcmError("PACKAGE_NOT_FOUND", `Package ${packageName} not found`);
         return pkg.packageJson;
     };
 

@@ -534,6 +534,36 @@ console.log(entry);
 // }
 ```
 
+### Errors: `FcmError` and its `code`
+
+Every error the manager throws on purpose is an `FcmError` with a stable `code`, so a caller
+tells "there is no such definition" from a real failure without reading the message. The
+messages are as before.
+
+| code | when |
+|---|---|
+| `NOT_FOUND` | `resolve` / `resolveEntry`: no resource with this url is in the index |
+| `NO_MATCH` | `resolve` / `resolveEntry`: the url is known, but not in the `version` / `package` asked for |
+| `NOT_INITIALIZED` | a method before `init()` |
+| `INVALID_REFERENCE` | `read()` of an id the index does not know |
+| `READ_FAILED` | a resource file of the index could not be read or parsed (`cause` holds the original error) |
+| `PACKAGE_NOT_FOUND` | a package that is not installed (`packageJson()`, a dependency of the cache) |
+| `INVALID_CONFIG` | the configuration contradicts itself |
+| `NO_PACKAGE_MANAGER` | neither bun nor npm is found and `packageManager` is not set |
+
+```typescript
+import { isNotFound } from '@atomic-ehr/fhir-canonical-manager';
+
+try {
+    return await manager.resolve(url, { version });
+} catch (e) {
+    if (isNotFound(e)) return undefined; // NOT_FOUND or NO_MATCH: no such definition
+    throw e;                              // anything else is a failure
+}
+```
+
+`isFcmError(e, code?)` checks the class and, when given, the code.
+
 ### `read(reference): Promise<Resource>`
 
 Reads a resource using its reference.

@@ -3,6 +3,8 @@
  * A package manager for FHIR resources with canonical URL resolution
  */
 
+// Errors with a stable code (NOT_FOUND, NO_MATCH, …)
+export { FcmError, type FcmErrorCode, isFcmError, isNotFound } from "./errors.js";
 // Re-export main CanonicalManager factory (CanonicalManager is a backward-compatible alias)
 export { createCanonicalManager, createCanonicalManager as CanonicalManager } from "./manager/canonical.js";
 // Composable patches are exposed via the "@atomic-ehr/fhir-canonical-manager/patch" subpath (src/patches.ts).
