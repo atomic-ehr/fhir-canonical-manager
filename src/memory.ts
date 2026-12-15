@@ -267,6 +267,18 @@ export function withMemoryResources(next: CanonicalManager, resources: MemoryRes
                 ...(await ensureInitialized().then(() => memory.getSearchParametersForResource(resourceType))),
                 ...(await next.getSearchParametersForResource(resourceType)),
             ].sort((a, b) => (a.code || "").localeCompare(b.code || "")),
-        packageJson: (name) => (name === MEMORY_PACKAGE.name ? memory.packageJson(name) : next.packageJson(name)),
+        packageJson: async (name) => {
+            await ensureInitialized();
+            return name === MEMORY_PACKAGE.name ? memory.packageJson(name) : next.packageJson(name);
+        },
+        // Torn down with the manager it wraps: nothing is answered again before init().
+        destroy: async () => {
+            initialized = false;
+            await next.destroy();
+        },
+        flushCache: async () => {
+            initialized = false;
+            await next.flushCache();
+        },
     };
 }

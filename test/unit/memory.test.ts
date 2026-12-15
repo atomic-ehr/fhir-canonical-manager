@@ -265,6 +265,25 @@ describe("withMemoryResources: ids and readiness", () => {
         await m.init();
         expect((await m.resolve(P)).version).toBe("9.0.0");
     });
+
+    test("packageJson of the memory package is not answered before init either", async () => {
+        const m = withMemoryResources(manager(), [sd(P, "9.0.0")]);
+        expect(isFcmError(await caught(m.packageJson("#memory")), "NOT_INITIALIZED")).toBe(true);
+        await m.init();
+        expect((await m.packageJson("#memory")).name).toBe("#memory");
+    });
+
+    test("destroy and flushCache tear the layer down too: a hit is NOT_INITIALIZED until init", async () => {
+        for (const tearDown of ["destroy", "flushCache"] as const) {
+            const m = withMemoryResources(manager(), [sd(P, "9.0.0")]);
+            await m.init();
+            expect((await m.resolve(P)).version).toBe("9.0.0");
+            await m[tearDown]();
+            expect(isFcmError(await caught(m.resolve(P)), "NOT_INITIALIZED")).toBe(true);
+            await m.init();
+            expect((await m.resolve(P)).version).toBe("9.0.0");
+        }
+    });
 });
 
 describe("createCanonicalManager({ resources }): the disk manager with resources in memory", () => {
