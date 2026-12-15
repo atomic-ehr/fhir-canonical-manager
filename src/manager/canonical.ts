@@ -18,6 +18,7 @@ import { DEFAULT_REGISTRY } from "../constants.js";
 import { FcmError } from "../errors.js";
 import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder, installTgzPackage } from "../local.js";
+import { withMemoryResources } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
@@ -970,7 +971,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
     };
 
-    return {
+    const manager: CanonicalManager = {
         init,
         destroy,
         packages: getPackages,
@@ -988,4 +989,6 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         packageJson,
         report: (): ReportEntry[] => [...reportEntries, ...fetchedEntries],
     };
+    // Resources given in memory are one package looked in first (src/memory.ts).
+    return config.resources ? withMemoryResources(manager, config.resources) : manager;
 };

@@ -158,6 +158,12 @@ export interface Config {
      * its dependencies), and the url is resolved again. Nothing goes to the network without it.
      */
     resolveMissing?: ResolveMissingConfig;
+    /**
+     * Resources held in memory beside the installed packages — a list, or a Map keyed by
+     * canonical url. They are one package (`MEMORY_PACKAGE`, \`#memory@0\`) that is looked in
+     * first: a url they have is answered from them, unless the question names another package.
+     */
+    resources?: Record<string, unknown>[] | Map<string, Record<string, unknown>>;
 }
 
 export interface ResolveMissingConfig {

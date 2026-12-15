@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryManager, FcmError, isFcmError, isNotFound } from "../../src";
+import {
+    CanonicalManager,
+    createMemoryManager,
+    FcmError,
+    isFcmError,
+    isNotFound,
+    MEMORY_PACKAGE,
+    withMemoryResources,
+} from "../../src";
 
 const caught = async (p: Promise<unknown>): Promise<unknown> => {
     try {
@@ -154,5 +162,98 @@ describe("createMemoryManager: a canonical manager over resources in memory", ()
         }
         expect(error).toBeInstanceOf(FcmError);
         expect((error as FcmError).code).toBe("INVALID_CONFIG");
+    });
+});
+
+describe("resources given without a package", () => {
+    const Q = "http://example.org/StructureDefinition/Q";
+
+    test("a list: one package #memory@0, found by url", async () => {
+        const m = createMemoryManager([sd(Q, "1.0.0")]);
+        const entry = await m.resolveEntry(Q);
+        expect(entry.package).toEqual(MEMORY_PACKAGE);
+        expect((await m.resolve(Q)).url).toBe(Q);
+        expect(await m.packages()).toEqual([MEMORY_PACKAGE]);
+    });
+
+    test("a Map keyed by url: a resource without url takes its key; another url is an error", async () => {
+        const { url: _drop, ...noUrl } = sd(Q, "1.0.0");
+        const m = createMemoryManager(new Map([[Q, noUrl]]));
+        expect((await m.resolve(Q)).url).toBe(Q);
+        const error = await caught(Promise.resolve().then(() => createMemoryManager(new Map([[P, sd(Q, "1.0.0")]]))));
+        expect(isFcmError(error, "INVALID_CONFIG")).toBe(true);
+    });
+});
+
+describe("withMemoryResources: resources in memory, looked in first, then the manager", () => {
+    const Q = "http://example.org/StructureDefinition/Q";
+    const own = () => withMemoryResources(manager(), [sd(P, "9.0.0"), sd(Q, "1.0.0")]);
+
+    test("a url the resources have is answered from them; others from the manager", async () => {
+        const m = own();
+        expect((await m.resolveEntry(P)).package).toEqual(MEMORY_PACKAGE);
+        expect((await m.resolve(P)).version).toBe("9.0.0");
+        expect((await m.resolveEntry(B)).package).toEqual({ name: "base.ig", version: "1.0.0" });
+        expect(isNotFound(await caught(m.resolveEntry("http://example.org/none")))).toBe(true);
+    });
+
+    test("a question that names another package goes to that package only", async () => {
+        const m = own();
+        expect((await m.resolveEntry(P, { package: "my.ig" })).package).toEqual({ name: "my.ig", version: "1.0.0" });
+        expect((await m.resolve(P, { package: "my.ig" })).version).toBe("1.0.0");
+        expect(isNotFound(await caught(m.resolveEntry(B, { package: MEMORY_PACKAGE.name })))).toBe(true);
+    });
+
+    test("a version the resources do not have falls through to the manager", async () => {
+        const m = own();
+        expect((await m.resolveEntry(P, { version: "1.0.0" })).package).toEqual({ name: "my.ig", version: "1.0.0" });
+        const error = await caught(m.resolveEntry(Q, { version: "2.0.0" }));
+        expect(isFcmError(error, "NOT_FOUND")).toBe(true);
+    });
+
+    test("read, search, packages and packageJson see both", async () => {
+        const m = own();
+        const p = await m.resolveEntry(P);
+        expect((await m.read(p)).version).toBe("9.0.0");
+        const b = await m.resolveEntry(B);
+        expect((await m.read(b)).version).toBe("1.0.0");
+        const all = await m.searchEntries({ url: P });
+        expect(all.map((e) => e.package?.name)).toEqual([MEMORY_PACKAGE.name, "my.ig"]);
+        expect((await m.searchEntries({ url: P, package: MEMORY_PACKAGE })).length).toBe(1);
+        expect((await m.searchEntries({ url: P, package: { name: "my.ig", version: "1.0.0" } })).length).toBe(1);
+        expect((await m.packages()).map((x) => x.name)).toEqual([MEMORY_PACKAGE.name, "base.ig", "base.ig", "my.ig"]);
+        expect((await m.packageJson(MEMORY_PACKAGE.name)).name).toBe(MEMORY_PACKAGE.name);
+        expect((await m.packageJson("my.ig")).dependencies).toEqual({ "base.ig": "1.0.0" });
+        expect((await m.getSearchParametersForResource("Patient")).map((s) => s.code)).toEqual(["name"]);
+    });
+
+    test("an error of the manager that is not a miss is thrown, not hidden", async () => {
+        const broken = {
+            ...manager(),
+            resolveEntry: async () => {
+                throw new FcmError("READ_FAILED", "disk");
+            },
+        };
+        const m = withMemoryResources(broken, [sd(Q, "1.0.0")]);
+        expect(isFcmError(await caught(m.resolveEntry(P)), "READ_FAILED")).toBe(true);
+        expect((await m.resolveEntry(Q)).package).toEqual(MEMORY_PACKAGE);
+    });
+});
+
+describe("createCanonicalManager({ resources }): the disk manager with resources in memory", () => {
+    test("the resources are found first, after init, with no package installed", async () => {
+        const fs = await import("node:fs/promises");
+        const dir = "tmp/memory-resources-test";
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+        try {
+            const m = CanonicalManager({ packages: [], workingDir: dir, resources: [sd(P, "3.0.0")] });
+            await m.init();
+            const entry = await m.resolveEntry(P);
+            expect(entry.package).toEqual(MEMORY_PACKAGE);
+            expect((await m.resolve(P)).version).toBe("3.0.0");
+            expect(isNotFound(await caught(m.resolveEntry(B)))).toBe(true);
+        } finally {
+            await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+        }
     });
 });

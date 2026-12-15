@@ -32,11 +32,37 @@ export interface MemoryManagerConfig {
     packages: MemoryPackage[];
 }
 
+/**
+ * Resources without a package of their own: a list, or a Map keyed by canonical url (a
+ * resource without `url` takes its key; a different `url` is an error). They are held as one
+ * package, `MEMORY_PACKAGE`.
+ */
+export type MemoryResources = Record<string, unknown>[] | Map<string, Record<string, unknown>>;
+
+/** The package that holds resources given without one. Not a valid npm name: it names no real package. */
+export const MEMORY_PACKAGE: PackageId = { name: "#memory", version: "0" };
+
+/** The resources of a list or a Map, each with its url. */
+export function memoryResourceList(resources: MemoryResources): Record<string, unknown>[] {
+    if (Array.isArray(resources)) return resources;
+    return [...resources].map(([key, resource]) => {
+        if (resource.url === undefined) return { ...resource, url: key };
+        if (resource.url !== key) {
+            throw new FcmError("INVALID_CONFIG", `Resource under ${key} has url ${String(resource.url)}`);
+        }
+        return resource;
+    });
+}
+
 type LookupOptions = { package?: string; version?: string; sourceContext?: SourceContext };
 
 type Held = { entry: IndexEntry; resource: Resource };
 
-export function createMemoryManager(config: MemoryManagerConfig): CanonicalManager {
+export function createMemoryManager(input: MemoryManagerConfig | MemoryResources): CanonicalManager {
+    const config: MemoryManagerConfig =
+        Array.isArray(input) || input instanceof Map
+            ? { packages: [{ ...MEMORY_PACKAGE, resources: memoryResourceList(input) }] }
+            : input;
     const byUrl = new Map<string, IndexEntry[]>();
     const byId = new Map<string, Held>();
     const all: IndexEntry[] = [];
@@ -172,5 +198,50 @@ export function createMemoryManager(config: MemoryManagerConfig): CanonicalManag
             return structuredClone(pkg);
         },
         report: () => [],
+    };
+}
+
+const MEMORY_ID_PREFIX = `${MEMORY_PACKAGE.name}#${MEMORY_PACKAGE.version}/`;
+
+/**
+ * A manager whose own resources (held in memory, as one package `MEMORY_PACKAGE`) are looked
+ * in first, then `next`. A question that names another package, or a version they do not
+ * have, is a miss in memory and goes on to `next`; an error of `next` is its own.
+ */
+export function withMemoryResources(next: CanonicalManager, resources: MemoryResources): CanonicalManager {
+    const memory = createMemoryManager(resources);
+    const resolveEntry: CanonicalManager["resolveEntry"] = async (url, options) => {
+        try {
+            return await memory.resolveEntry(url, options);
+        } catch {
+            // The memory manager throws only NOT_FOUND / NO_MATCH: a miss here.
+            return next.resolveEntry(url, options);
+        }
+    };
+    const read: CanonicalManager["read"] = (reference) =>
+        reference.id.startsWith(MEMORY_ID_PREFIX) ? memory.read(reference) : next.read(reference);
+    const searchEntries: CanonicalManager["searchEntries"] = async (params) => [
+        ...(await memory.searchEntries(params)),
+        ...(await next.searchEntries(params)),
+    ];
+    return {
+        ...next,
+        init: async () => ({ ...(await memory.init()), ...(await next.init()) }),
+        packages: async () => [...(await memory.packages()), ...(await next.packages())],
+        resolveEntry,
+        resolve: async (url, options) => read(await resolveEntry(url, options)),
+        read,
+        searchEntries,
+        search: async (params) => Promise.all((await searchEntries(params)).map((e) => read(e))),
+        smartSearch: async (terms, filters) => [
+            ...(await memory.smartSearch(terms, filters)),
+            ...(await next.smartSearch(terms, filters)),
+        ],
+        getSearchParametersForResource: async (resourceType) =>
+            [
+                ...(await memory.getSearchParametersForResource(resourceType)),
+                ...(await next.getSearchParametersForResource(resourceType)),
+            ].sort((a, b) => (a.code || "").localeCompare(b.code || "")),
+        packageJson: (name) => (name === MEMORY_PACKAGE.name ? memory.packageJson(name) : next.packageJson(name)),
     };
 }

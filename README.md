@@ -718,6 +718,38 @@ const entry = await manager.resolveEntry('http://example.org/StructureDefinition
 // entry.package → { name: 'my.ig', version: '1.0.0' }
 ```
 
+Resources without a package of their own can be given directly — a list, or a `Map` keyed by
+canonical url (a resource without `url` takes its key; a different `url` is `INVALID_CONFIG`).
+They are held as one package, `MEMORY_PACKAGE` (`#memory@0`):
+
+```typescript
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+
+const manager = createMemoryManager([myProfile, myExtension]);
+// or: createMemoryManager(new Map([[myProfile.url, myProfile]]))
+```
+
+### Resources in memory beside the installed packages: `resources`
+
+`CanonicalManager({ packages, workingDir, resources })` keeps `resources` (a list or a `Map`, as
+above) in memory as the package `#memory@0`, looked in first: a url they have is answered
+from them; a url they do not have — or a question that names another package, or a version
+they do not hold — goes on to the installed packages. An error of the installed packages is
+thrown as it is. `searchEntries`, `search`, `smartSearch`, `packages` and
+`getSearchParametersForResource` see both. The same over any manager:
+`withMemoryResources(manager, resources)`.
+
+```typescript
+const manager = CanonicalManager({
+    packages: ['hl7.fhir.r4.core@4.0.1'],
+    workingDir: '.fhir',
+    resources: [myProfile],            // or new Map([[myProfile.url, myProfile]])
+});
+await manager.init();
+await manager.resolve(myProfile.url);                                   // from memory
+await manager.resolve('http://hl7.org/fhir/StructureDefinition/Patient'); // from the core package
+```
+
 ## CLI Reference
 
 The `fcm` command-line interface provides comprehensive FHIR resource management capabilities.
