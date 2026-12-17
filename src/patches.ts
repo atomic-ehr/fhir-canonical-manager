@@ -12,12 +12,15 @@ import type {
     ResourcePatch,
 } from "./types/index.js";
 
-/** Match a package by exact name, name+version, or a predicate. */
+/** Match a package by exact name, FHIR package id (`"name#version"`), name+version, or a predicate. */
 export type PackageMatch = string | PackageId | ((pkg: PackageId) => boolean);
 
 export const matchPackage = (match: PackageMatch, pkg: PackageId): boolean => {
     if (typeof match === "function") return match(pkg);
-    if (typeof match === "string") return pkg.name === match;
+    if (typeof match === "string") {
+        const [name, version] = match.split("#");
+        return pkg.name === name && (!version || pkg.version === version);
+    }
     return pkg.name === match.name && (match.version === undefined || pkg.version === match.version);
 };
 
