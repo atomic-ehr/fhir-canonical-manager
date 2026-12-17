@@ -22,6 +22,7 @@ import { installLocalFolder, installTgzPackage } from "../local.js";
 import { createMemoryManager } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
+import { pickEntry } from "../pick.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
 import { filterBySmartSearch } from "../search/index.js";
 import type {
@@ -597,19 +598,18 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // `package` and `version` are filters; `sourceContext` only orders what passes them:
     // an entry of the context package itself comes first. The version of a package is not
     // the version of a resource in it.
-    const pickEntry = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined => {
-        let filtered = [...(cache.entries[canonicalUrl] || [])];
-        if (options?.package) filtered = filtered.filter((e) => e.package?.name === options.package);
-        if (options?.version) filtered = filtered.filter((e) => e.version === options.version);
-        const context = options?.sourceContext?.package;
-        const own = context
-            ? filtered.find((e) => e.package?.name === context.name && e.package?.version === context.version)
-            : undefined;
-        return own ?? filtered[0];
-    };
+    // One rule for every manager (pick.ts): a version asked for, else the package of the
+    // reference, its dependencies (from the package.json of each installed package), then the
+    // first entry.
+    const choose = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined =>
+        pickEntry(cache.entries[canonicalUrl] || [], options, (pkg) => {
+            const info = cache.packages[pkg.name];
+            if (!info) return undefined;
+            return info.packageJson?.dependencies as Record<string, string> | undefined;
+        });
 
     const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
-        pickEntry(canonicalUrl, options);
+        choose(canonicalUrl, options);
 
     const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
         await settled();

@@ -448,7 +448,9 @@ await manager.resolveEntry(
   only.
 - `version` and `package` are filters; `sourceContext` never replaces them. Among the
   entries that pass the filters, the one of the `sourceContext` package itself (name and
-  version) comes first. The version of a package is not the version of a resource in it.
+  version) comes first, then one of the packages it depends on (its package.json
+  `dependencies`, breadth first, transitively), and only then the first entry in the order
+  the packages were given. The version of a package is not the version of a resource in it.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the core packages
   (`hl7.fhir.rN.core` / `expansions` / `elements`) are not installed this way unless `allowCore: true`; with
@@ -704,8 +706,8 @@ await manager.destroy();
 
 The same interface over resources you already hold — for tests, and for callers that need
 no disk and no network. It chooses an entry for a url exactly as `CanonicalManager` does
-(`package` and `version` filter; `sourceContext` puts an entry of its own package first;
-otherwise the first entry), and throws the same `FcmError` codes (`NOT_FOUND`, `NO_MATCH`,
+(`package` and `version` filter; `sourceContext` puts an entry of its own package first,
+then one of its `dependencies`, transitively; otherwise the first entry), and throws the same `FcmError` codes (`NOT_FOUND`, `NO_MATCH`,
 `INVALID_REFERENCE`, `PACKAGE_NOT_FOUND`). Installing (`addPackages`, `addTgzPackage`,
 `addLocalPackage`) is `NOT_SUPPORTED`; a resource without `resourceType` is `INVALID_CONFIG`
 when the manager is created. `read` and `resolve` give a copy.

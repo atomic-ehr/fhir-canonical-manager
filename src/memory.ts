@@ -7,6 +7,7 @@
 
 import { chainManagers } from "./chain.js";
 import { FcmError } from "./errors.js";
+import { pickEntry } from "./pick.js";
 import { filterBySmartSearch } from "./search/index.js";
 import type {
     CanonicalManager,
@@ -116,21 +117,16 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
         });
     }
 
-    // As the disk manager chooses: `package` and `version` filter; `sourceContext` only puts
-    // an entry of the context package itself first; otherwise the first entry that passes.
-    const pickEntry = (url: string, options?: LookupOptions): IndexEntry | undefined => {
-        let filtered = [...(byUrl.get(url) ?? [])];
-        if (options?.package) filtered = filtered.filter((e) => e.package?.name === options.package);
-        if (options?.version) filtered = filtered.filter((e) => e.version === options.version);
-        const context = options?.sourceContext?.package;
-        const own = context
-            ? filtered.find((e) => e.package?.name === context.name && e.package?.version === context.version)
-            : undefined;
-        return own ?? filtered[0];
-    };
+    // One rule for every manager (pick.ts): a version asked for, else the package of the
+    // reference, its dependencies, then the first entry.
+    const choose = (url: string, options?: LookupOptions): IndexEntry | undefined =>
+        pickEntry(byUrl.get(url) ?? [], options, (pkg) => {
+            const deps = packageJsons.get(pkg.name)?.dependencies;
+            return deps as Record<string, string> | undefined;
+        });
 
     const resolveEntry = async (url: string, options?: LookupOptions): Promise<IndexEntry> => {
-        const found = pickEntry(url, options);
+        const found = choose(url, options);
         if (found) return found;
         if ((byUrl.get(url) ?? []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${url}`);
