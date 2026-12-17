@@ -162,16 +162,24 @@ describe("a local folder without .index.json: every resource file is read", () =
 });
 
 describe("sameArchive: the dependency the package manager wrote for an archive", () => {
-    test("the path itself, or file:<path>, relative or absolute", () => {
-        const archive = path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz");
-        expect(sameArchive(archive, archive)).toBe(true);
-        expect(sameArchive(`file:${archive}`, archive)).toBe(true);
-        expect(sameArchive(path.relative(process.cwd(), archive), archive)).toBe(true);
+    const root = path.join(process.cwd(), "tmp", "same-archive");
+    const base = path.join(root, "node");
+    const archive = path.join(root, "zz-example.tgz");
+
+    test("the path itself, or file:<path>, absolute or relative to the folder of package.json", () => {
+        expect(sameArchive(archive, archive, base)).toBe(true);
+        expect(sameArchive(`file:${archive}`, archive, base)).toBe(true);
+        expect(sameArchive("file:../zz-example.tgz", archive, base)).toBe(true);
+        expect(sameArchive("../zz-example.tgz", archive, base)).toBe(true);
     });
 
-    test("another archive whose name starts the same way is not it", () => {
-        const archive = path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz");
-        expect(sameArchive(`file:${archive}.old`, archive)).toBe(false);
-        expect(sameArchive(path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz-1"), archive)).toBe(false);
+    test("relative to the folder of package.json, not to the current one", () => {
+        expect(sameArchive(path.relative(process.cwd(), archive), archive, base)).toBe(false);
+    });
+
+    test("another archive is not it, whether its name starts the same way or not", () => {
+        expect(sameArchive("file:../aa-example.tgz", archive, base)).toBe(false);
+        expect(sameArchive(`file:${archive}.old`, archive, base)).toBe(false);
+        expect(sameArchive(`${archive}-1`, archive, base)).toBe(false);
     });
 });

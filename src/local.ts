@@ -45,7 +45,7 @@ export const installTgzPackage = async (
     const dependencies = rootPackageJson.dependencies || {};
 
     for (const [depName, depVersion] of Object.entries(dependencies)) {
-        if (sameArchive(depVersion as string, archivePath)) {
+        if (sameArchive(depVersion as string, archivePath, destPath)) {
             const pkgPath = depName.startsWith("@")
                 ? Path.join(destPath, "node_modules", ...depName.split("/"))
                 : Path.join(destPath, "node_modules", depName);
@@ -58,32 +58,16 @@ export const installTgzPackage = async (
         }
     }
 
-    const nodeModulesPath = Path.join(destPath, "node_modules");
-    const entries = await afs.readdir(nodeModulesPath, { withFileTypes: true });
-
-    for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-
-        const pkgPath = Path.join(nodeModulesPath, entry.name);
-        const pkgJsonPath = Path.join(pkgPath, "package.json");
-
-        if (await fileExists(pkgJsonPath)) {
-            const pkgJson = JSON.parse(await afs.readFile(pkgJsonPath, "utf-8"));
-            if (await fileExists(Path.join(pkgPath, ".index.json"))) {
-                return { name: pkgJson.name, version: pkgJson.version };
-            }
-        }
-    }
-
     throw new FcmError("INSTALL_FAILED", `Failed to identify installed package from tgz: ${archivePath}`);
 };
 
 // The dependency the package manager wrote for an archive: the path itself or `file:<path>`,
-// relative to the folder or absolute. Compared as one resolved path — never by a substring,
-// which would take another archive whose name starts the same way.
-export const sameArchive = (spec: string, archivePath: string): boolean => {
+// absolute or relative to the folder the package.json is in (`base`). Compared as one
+// resolved path — never by a substring, which would take another archive whose name starts
+// the same way. Nothing else is taken for it: no "first package in node_modules".
+export const sameArchive = (spec: string, archivePath: string, base: string): boolean => {
     const path = spec.startsWith("file:") ? spec.slice("file:".length) : spec;
-    return Path.resolve(path) === Path.resolve(archivePath);
+    return Path.resolve(base, path) === Path.resolve(archivePath);
 };
 
 const generateIndexJson = async (targetPath: string): Promise<void> => {

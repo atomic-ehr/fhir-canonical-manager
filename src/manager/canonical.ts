@@ -903,6 +903,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 continue;
             }
             const pkg = packageJsonOfTgz(bytes);
+            if (!pkg) {
+                // Not a package that can be read (a broken gzip, no package.json): the download
+                // failed, it says nothing about whether the definition exists.
+                failed = true;
+                failedFetch(canonicalUrl, candidateId, `${tgzUrl}: not a readable package archive`);
+                continue;
+            }
             const fhirVersions = Array.isArray(pkg?.fhirVersions) ? (pkg.fhirVersions as unknown[]) : [];
             if (
                 pkg?.name !== candidate.name ||

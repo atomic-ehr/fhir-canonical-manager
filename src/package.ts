@@ -102,7 +102,11 @@ export const readPatchedPackageJson = async (
         return packageJson;
     }
     const pkg = { name: packageJson.name, version: packageJson.version };
-    return (applyPatches(patches, pkg, packageJson, report) as PackageJson | null) ?? packageJson;
+    try {
+        return (applyPatches(patches, pkg, packageJson, report) as PackageJson | null) ?? packageJson;
+    } catch (error) {
+        throw new FcmError("PACKAGE_INVALID", `A patch failed on ${pkg.name}@${pkg.version}`, { cause: error });
+    }
 };
 
 /**

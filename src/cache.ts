@@ -21,7 +21,8 @@ const CACHE_INDEX_FILE = "index.v2.json";
 
 const cacheRecordPathsFromKey = (pwd: string, cacheKey: CacheKey) => {
     const cacheRecordPath = Path.join(pwd, cacheKey);
-    const npmPackagePath = Path.join(process.cwd(), cacheRecordPath, "node");
+    // Relative to the current folder when `pwd` is relative; as it is when absolute.
+    const npmPackagePath = Path.resolve(cacheRecordPath, "node");
     const npmRootPackageJsonFile = Path.join(npmPackagePath, "package.json");
     const cacheIndexFile = Path.join(cacheRecordPath, CACHE_INDEX_FILE);
     return { cacheKey, cacheRecordPath, cacheIndexFile, npmPackagePath, npmRootPackageJsonFile };

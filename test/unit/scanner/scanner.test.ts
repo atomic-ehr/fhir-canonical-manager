@@ -767,3 +767,22 @@ describe("Scanner Module", () => {
         });
     });
 });
+
+describe("readPatchedPackageJson: a patch that fails is the error of the package", () => {
+    test("PACKAGE_INVALID with the cause, not a raw error", async () => {
+        const { readPatchedPackageJson } = await import("../../../src/package");
+        const { isFcmError } = await import("../../../src");
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fcm-patch-"));
+        try {
+            await fs.writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+            const patch = () => {
+                throw new Error("patch failed");
+            };
+            const error = await readPatchedPackageJson(dir, [patch] as never, () => {}).catch((e) => e);
+            expect(isFcmError(error, "PACKAGE_INVALID")).toBe(true);
+            expect(((error as Error).cause as Error).message).toBe("patch failed");
+        } finally {
+            await fs.rm(dir, { recursive: true, force: true });
+        }
+    });
+});

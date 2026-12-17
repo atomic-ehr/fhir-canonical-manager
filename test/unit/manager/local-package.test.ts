@@ -231,6 +231,9 @@ describe("CanonicalManager local package integration", () => {
             expect(meta["hl7.fhir.us.core@6.1.0"]).toEqual({ name: "hl7.fhir.us.core", version: "6.1.0" });
 
             await manager.destroy();
+            // The installed dependency lands where the working directory says (under tmpRoot)
+            // and is large: removed here, within this test's time, not in afterAll.
+            await fs.rm(path.join(tmpRoot, "deps-mapping"), { recursive: true, force: true });
         },
         { timeout: 60000 },
     );

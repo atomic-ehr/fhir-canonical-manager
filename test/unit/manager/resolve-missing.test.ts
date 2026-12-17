@@ -451,6 +451,30 @@ describe("resolveMissing", () => {
         expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
     });
 
+    test("an archive that cannot be read (a broken gzip) is a failed download, not an absence", async () => {
+        const served = twoVersions();
+        const files = { ...served.files };
+        served.files = {
+            "https://cdn.test/f-2.0.0.tgz": new Uint8Array([1, 2, 3]),
+            "https://cdn.test/f-1.0.0.tgz": new Uint8Array([4, 5, 6]),
+        };
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        const failed = m.report().filter((e) => e.kind === "fetch-failed");
+        expect(failed.map((e) => (e as { reason: string }).reason)).toEqual([
+            "https://cdn.test/f-2.0.0.tgz: not a readable package archive",
+            "https://cdn.test/f-1.0.0.tgz: not a readable package archive",
+        ]);
+        served.files = files;
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+    });
+
     test("a catalog that does not answer, or answers with no list, is in report()", async () => {
         const served = twoVersions();
         served.catalogDown = true;
