@@ -450,13 +450,15 @@ await manager.resolveEntry(
   entries that pass the filters, the one of the `sourceContext` package itself (name and
   version) comes first, then one of the packages it depends on (its package.json
   `dependencies`, breadth first, transitively), and only then the first entry in the order
-  the packages were given. The version of a package is not the version of a resource in it.
+  the packages were given. The package of the reference is read in its own version: when
+  another version of it is loaded, its manifest does not choose (the first entry does). The version of a package is not the version of a resource in it.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the core packages
   (`hl7.fhir.rN.core` / `expansions` / `elements`) are not installed this way unless `allowCore: true`; with
   `package` asked for, only that package. Order: the version the package in
-  `sourceContext` depends on, then the version asked for, then the newest (semver: a
-  pre-release is older than its release).
+  `sourceContext` pins — directly or through its dependencies, nearest first, as in a
+  lookup — then the version asked for, then the newest (semver: a pre-release is older than
+  its release). A pin is an exact version: a range (`^1.0.0`) ranks nothing.
 - The index holds one version of a package. A package that is already installed — by
   `packages`, by hand or by an earlier answer — is never installed again in another
   version: asking for a version of its resource that it does not have is a miss, and what

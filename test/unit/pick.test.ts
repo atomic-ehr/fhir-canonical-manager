@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createMemoryManager } from "../../src/memory.js";
-import { pickEntry } from "../../src/pick.js";
+import { pickEntry, pinnedVersions } from "../../src/pick.js";
 import type { IndexEntry } from "../../src/types/index.js";
 
 const U = "http://x/P";
@@ -59,5 +59,62 @@ describe("createMemoryManager follows the dependencies of the package of the ref
         await fcm.init();
         expect((await fcm.resolve(U, from("app"))).version).toBe("2");
         expect((await fcm.resolve(U)).version).toBe("1");
+    });
+});
+
+describe("the package of the reference is read in its own version (review)", () => {
+    const sd = (v: string) => ({ resourceType: "StructureDefinition", url: U, version: v });
+    const at = (name: string, version: string) => ({ sourceContext: { package: { name, version } } });
+    const base = [
+        { name: "a", version: "1.0.0", resources: [sd("a")] },
+        { name: "b", version: "1.0.0", resources: [sd("b")] },
+        { name: "c", version: "1.0.0", resources: [sd("c")] },
+    ];
+
+    it("app#1 → b and app#2 → c: each version chooses by its own manifest", async () => {
+        const fcm = createMemoryManager({
+            packages: [
+                ...base,
+                { name: "app", version: "1", dependencies: { b: "1.0.0" }, resources: [] },
+                { name: "app", version: "2", dependencies: { c: "1.0.0" }, resources: [] },
+            ],
+        });
+        await fcm.init();
+        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("b");
+        expect((await fcm.resolve(U, at("app", "2"))).version).toBe("c");
+    });
+
+    it("another version of the package loaded: its manifest does not choose — the first entry does", async () => {
+        const fcm = createMemoryManager({
+            packages: [...base, { name: "app", version: "2", dependencies: { c: "1.0.0" }, resources: [] }],
+        });
+        await fcm.init();
+        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("a");
+    });
+});
+
+describe("pinnedVersions: what the catalog ranks by", () => {
+    const deps: Record<string, Record<string, string>> = {
+        app: { mid: "1.0.0" },
+        mid: { b: "1.0.0", a: "3.0.0" },
+        b: { a: "2.0.0" },
+    };
+    const of = (pkg: { name: string }) => deps[pkg.name];
+    it("transitive, nearest first; the first pin of a name wins", () => {
+        const pins = pinnedVersions({ name: "app", version: "1.0.0" }, of);
+        expect([...pins]).toEqual([
+            ["mid", "1.0.0"],
+            ["b", "1.0.0"],
+            ["a", "3.0.0"],
+        ]);
+    });
+    it("the package of the reference is asked in its own version (exact), its dependencies by name", () => {
+        const asked: [string, boolean][] = [];
+        pinnedVersions({ name: "app", version: "1.0.0" }, (pkg, exact) => {
+            asked.push([pkg.name, exact]);
+            return deps[pkg.name];
+        });
+        expect(asked[0]).toEqual(["app", true]);
+        expect(asked.slice(1).every(([, exact]) => exact === false)).toBe(true);
     });
 });

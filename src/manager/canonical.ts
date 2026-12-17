@@ -22,7 +22,7 @@ import { installLocalFolder, installTgzPackage } from "../local.js";
 import { createMemoryManager } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
-import { pickEntry } from "../pick.js";
+import { type DependenciesOf, pickEntry, pinnedVersions } from "../pick.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
 import { filterBySmartSearch } from "../search/index.js";
 import type {
@@ -601,12 +601,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // One rule for every manager (pick.ts): a version asked for, else the package of the
     // reference, its dependencies (from the package.json of each installed package), then the
     // first entry.
+    // The index holds one version of a package. The package a reference is written in must
+    // be that very version (another version's manifest would choose for it); a dependency edge
+    // may be answered by the version the index holds.
+    const dependenciesOf: DependenciesOf = (pkg, exact) => {
+        const info = cache.packages[pkg.name];
+        if (!info || (exact && info.id.version !== pkg.version)) return undefined;
+        return info.packageJson?.dependencies as Record<string, string> | undefined;
+    };
     const choose = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined =>
-        pickEntry(cache.entries[canonicalUrl] || [], options, (pkg) => {
-            const info = cache.packages[pkg.name];
-            if (!info) return undefined;
-            return info.packageJson?.dependencies as Record<string, string> | undefined;
-        });
+        pickEntry(cache.entries[canonicalUrl] || [], options, dependenciesOf);
 
     const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
         choose(canonicalUrl, options);
@@ -865,11 +869,11 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 (!options?.package || e.name === options.package),
         );
         const context = options?.sourceContext?.package;
-        const pinned = context
-            ? (cache.packages[context.name]?.packageJson?.dependencies as Record<string, string> | undefined)
-            : undefined;
+        // The version the package of the reference pins — directly or through its
+        // dependencies, nearest first — by the same rule as a lookup (pick.ts).
+        const pinned = context ? pinnedVersions(context, dependenciesOf) : new Map<string, string>();
         const rank = (e: CatalogEntry): number =>
-            (pinned?.[e.name] === e.version ? 2 : 0) + (options?.version && e.version === options.version ? 1 : 0);
+            (pinned.get(e.name) === e.version ? 2 : 0) + (options?.version && e.version === options.version ? 1 : 0);
         candidates.sort((a, b) => rank(b) - rank(a) || compareVersions(b.version, a.version));
 
         const dir = Path.join(workingDir, "resolve-missing");

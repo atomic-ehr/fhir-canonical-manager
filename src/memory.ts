@@ -75,16 +75,21 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     const all: IndexEntry[] = [];
     let seq = 0;
     const packageJsons = new Map<PackageName, PackageJson>();
+    // Every version given, by name#version: the manifest of the package a reference is written
+    // in must be of that version, never of another one loaded under the same name.
+    const manifests = new Map<string, PackageJson>();
     const ids: PackageId[] = [];
 
     for (const pkg of config.packages) {
         const id: PackageId = { name: pkg.name, version: pkg.version };
         ids.push(id);
-        packageJsons.set(pkg.name, {
+        const manifest: PackageJson = {
             name: pkg.name,
             version: pkg.version,
             ...(pkg.dependencies ? { dependencies: { ...pkg.dependencies } } : {}),
-        });
+        };
+        packageJsons.set(pkg.name, manifest);
+        manifests.set(`${pkg.name}#${pkg.version}`, manifest);
         pkg.resources.forEach((raw, i) => {
             const resourceType = typeof raw.resourceType === "string" ? raw.resourceType : undefined;
             if (!resourceType) {
@@ -120,9 +125,9 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     // One rule for every manager (pick.ts): a version asked for, else the package of the
     // reference, its dependencies, then the first entry.
     const choose = (url: string, options?: LookupOptions): IndexEntry | undefined =>
-        pickEntry(byUrl.get(url) ?? [], options, (pkg) => {
-            const deps = packageJsons.get(pkg.name)?.dependencies;
-            return deps as Record<string, string> | undefined;
+        pickEntry(byUrl.get(url) ?? [], options, (pkg, exact) => {
+            const manifest = exact ? manifests.get(`${pkg.name}#${pkg.version}`) : packageJsons.get(pkg.name);
+            return manifest?.dependencies as Record<string, string> | undefined;
         });
 
     const resolveEntry = async (url: string, options?: LookupOptions): Promise<IndexEntry> => {

@@ -12,8 +12,35 @@ export type PickOptions = {
     sourceContext?: { package?: PackageId };
 };
 
-/** The dependencies a package declares (`name → version`), if the manager knows them. */
-export type DependenciesOf = (pkg: PackageId) => Record<string, string> | undefined;
+/**
+ * The dependencies a package declares (`name → version`), if the manager knows them. `exact`
+ * asks for the manifest of that very version (the package a reference is written in); without
+ * it a dependency edge may be answered by the one version of that package the manager holds.
+ */
+export type DependenciesOf = (pkg: PackageId, exact: boolean) => Record<string, string> | undefined;
+
+/**
+ * The version each package reachable from `context` pins (`name → version`), breadth first —
+ * the first pin of a name wins. The catalog ranks its candidates by this.
+ */
+export function pinnedVersions(context: PackageId, dependenciesOf: DependenciesOf): Map<string, string> {
+    const pins = new Map<string, string>();
+    const seen = new Set<string>([context.name]);
+    let level: PackageId[] = [context];
+    while (level.length > 0) {
+        const next: PackageId[] = [];
+        for (const pkg of level) {
+            for (const [name, version] of Object.entries(dependenciesOf(pkg, pkg === context) ?? {})) {
+                if (seen.has(name)) continue;
+                seen.add(name);
+                pins.set(name, version);
+                next.push({ name, version });
+            }
+        }
+        level = next;
+    }
+    return pins;
+}
 
 export function pickEntry(
     entries: readonly IndexEntry[],
@@ -38,7 +65,7 @@ export function pickEntry(
     while (level.length > 0) {
         const next: PackageId[] = [];
         for (const pkg of level) {
-            for (const [name, version] of Object.entries(dependenciesOf(pkg) ?? {})) {
+            for (const [name, version] of Object.entries(dependenciesOf(pkg, pkg === context) ?? {})) {
                 if (seen.has(name)) continue;
                 seen.add(name);
                 const dep = { name, version };
