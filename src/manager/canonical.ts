@@ -22,7 +22,7 @@ import { installLocalFolder, installTgzPackage } from "../local.js";
 import { createMemoryManager } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
-import { type DependenciesOf, pickEntry, pinnedVersions } from "../pick.js";
+import { type DependenciesOf, pickEntry, pinnedVersions, rankCandidates } from "../pick.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
 import { filterBySmartSearch } from "../search/index.js";
 import type {
@@ -872,15 +872,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         // The version the package of the reference pins — directly or through its
         // dependencies, nearest first — by the same rule as a lookup (pick.ts).
         const pinned = context ? pinnedVersions(context, dependenciesOf) : new Map<string, string>();
-        const rank = (e: CatalogEntry): number =>
-            (pinned.get(e.name) === e.version ? 2 : 0) + (options?.version && e.version === options.version ? 1 : 0);
-        candidates.sort((a, b) => rank(b) - rank(a) || compareVersions(b.version, a.version));
+        const ranked = rankCandidates(candidates, pinned, options?.version, compareVersions);
 
         const dir = Path.join(workingDir, "resolve-missing");
         // An absence is remembered only when every candidate was looked at and none failed:
         // a download that failed, or a budget that ran out, says nothing about the url.
         let failed = false;
-        for (const candidate of candidates) {
+        for (const candidate of ranked) {
             if (installsLeft <= 0) {
                 failedFetch(canonicalUrl, undefined, "maxInstalls reached");
                 return false;

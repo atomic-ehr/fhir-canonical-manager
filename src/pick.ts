@@ -42,6 +42,26 @@ export function pinnedVersions(context: PackageId, dependenciesOf: DependenciesO
     return pins;
 }
 
+/**
+ * Orders catalog candidates as a lookup would choose: versions pinned by the package of the
+ * reference — nearest first, in the order \`pinnedVersions\` found them — then the version
+ * asked for, then the newest.
+ */
+export function rankCandidates<T extends { name: string; version: string }>(
+    candidates: readonly T[],
+    pinned: Map<string, string>,
+    version: string | undefined,
+    compareVersions: (a: string, b: string) => number,
+): T[] {
+    const order = new Map([...pinned.keys()].map((name, i) => [name, i] as const));
+    const pinRank = (e: T): number =>
+        pinned.get(e.name) === e.version ? (order.get(e.name) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+    const asked = (e: T): number => (version && e.version === version ? 1 : 0);
+    return [...candidates].sort(
+        (a, b) => pinRank(a) - pinRank(b) || asked(b) - asked(a) || compareVersions(b.version, a.version),
+    );
+}
+
 export function pickEntry(
     entries: readonly IndexEntry[],
     options: PickOptions | undefined,

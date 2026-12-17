@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createMemoryManager } from "../../src/memory.js";
-import { pickEntry, pinnedVersions } from "../../src/pick.js";
+import { pickEntry, pinnedVersions, rankCandidates } from "../../src/pick.js";
 import type { IndexEntry } from "../../src/types/index.js";
 
 const U = "http://x/P";
@@ -116,5 +116,45 @@ describe("pinnedVersions: what the catalog ranks by", () => {
         });
         expect(asked[0]).toEqual(["app", true]);
         expect(asked.slice(1).every(([, exact]) => exact === false)).toBe(true);
+    });
+});
+
+describe("the second review: every edge in its own version; the catalog keeps nearest first", () => {
+    const sd = (v: string) => ({ resourceType: "StructureDefinition", url: U, version: v });
+    const at = (name: string, version: string) => ({ sourceContext: { package: { name, version } } });
+
+    it("an intermediate edge reads mid#1, not mid#2 that was loaded too", async () => {
+        const fcm = createMemoryManager({
+            packages: [
+                { name: "a", version: "1.0.0", resources: [sd("a")] },
+                { name: "b", version: "1.0.0", resources: [sd("b")] },
+                { name: "c", version: "1.0.0", resources: [sd("c")] },
+                { name: "mid", version: "1", dependencies: { b: "1.0.0" }, resources: [] },
+                { name: "mid", version: "2", dependencies: { c: "1.0.0" }, resources: [] },
+                { name: "app", version: "1", dependencies: { mid: "1" }, resources: [] },
+            ],
+        });
+        await fcm.init();
+        expect((await fcm.resolve(U, at("mid", "1"))).version).toBe("b");
+        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("b");
+    });
+
+    it("rankCandidates: the nearest pin first, not the newest of the pinned", () => {
+        const pinned = new Map([
+            ["b", "1.0.0"],
+            ["c", "2.0.0"],
+        ]);
+        const cmp = (x: string, y: string) => x.localeCompare(y, undefined, { numeric: true });
+        const ranked = rankCandidates(
+            [
+                { name: "c", version: "2.0.0" },
+                { name: "b", version: "1.0.0" },
+                { name: "d", version: "9.0.0" },
+            ],
+            pinned,
+            undefined,
+            cmp,
+        );
+        expect(ranked.map((e) => e.name)).toEqual(["b", "c", "d"]);
     });
 });

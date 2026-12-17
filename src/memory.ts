@@ -126,7 +126,10 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     // reference, its dependencies, then the first entry.
     const choose = (url: string, options?: LookupOptions): IndexEntry | undefined =>
         pickEntry(byUrl.get(url) ?? [], options, (pkg, exact) => {
-            const manifest = exact ? manifests.get(`${pkg.name}#${pkg.version}`) : packageJsons.get(pkg.name);
+            // The package in its own version first — on every edge, not only for the package of
+            // the reference; by name only when that version is not held and the edge allows it.
+            const manifest =
+                manifests.get(`${pkg.name}#${pkg.version}`) ?? (exact ? undefined : packageJsons.get(pkg.name));
             return manifest?.dependencies as Record<string, string> | undefined;
         });
 
