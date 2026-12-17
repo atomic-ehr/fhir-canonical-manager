@@ -752,6 +752,42 @@ await manager.resolve(myProfile.url);                                   // from 
 await manager.resolve('http://hl7.org/fhir/StructureDefinition/Patient'); // from the core package
 ```
 
+### Your own resolvers in the chain: `resolvers`, `createResolver`, `chainManagers`
+
+A manager is a chain asked in order: the `resources` in memory, then `resolvers` (in the order
+given), then the installed packages. A url one of them does not have (`NOT_FOUND`,
+`NO_MATCH`) goes on to the next; any other error is that resolver's answer and is thrown —
+the next one is not asked. A resource is read from the resolver that gave its reference id;
+searches, `packages` and search parameters see all of them, in order. Installing packages
+goes to the installed packages.
+
+A resolver of your own is any `CanonicalManager`; `createResolver` makes one from two
+functions — where a url is, and the resource behind it (plus, if you want it searched,
+`searchEntries`):
+
+```typescript
+import { CanonicalManager, createResolver, FcmError } from '@atomic-ehr/fhir-canonical-manager';
+
+const fshProject = createResolver({
+    resolveEntry: async (url) => {
+        const sd = compiled.get(url);
+        if (!sd) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+        return { id: `fsh/${url}`, resourceType: 'StructureDefinition', indexVersion: 1, url, version: sd.version };
+    },
+    read: async (ref) => compiled.get(ref.id.slice('fsh/'.length)),
+});
+
+const manager = CanonicalManager({
+    packages: ['hl7.fhir.r4.core@4.0.1'],
+    workingDir: '.fhir',
+    resolvers: [fshProject],
+});
+await manager.init();
+```
+
+`chainManagers(a, b, …)` builds the same chain over managers you already have;
+`withMemoryResources(manager, resources)` is `chainManagers(createMemoryManager(resources), manager)`.
+
 ## CLI Reference
 
 The `fcm` command-line interface provides comprehensive FHIR resource management capabilities.

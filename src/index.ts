@@ -3,6 +3,8 @@
  * A package manager for FHIR resources with canonical URL resolution
  */
 
+// A chain of managers asked in order, and a resolver of your own to put in it
+export { chainManagers, createResolver, type ResolverFunctions } from "./chain.js";
 // Errors with a stable code (NOT_FOUND, NO_MATCH, …)
 export { FcmError, type FcmErrorCode, isFcmError, isNotFound } from "./errors.js";
 // Re-export main CanonicalManager factory (CanonicalManager is a backward-compatible alias)

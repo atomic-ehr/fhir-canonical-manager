@@ -5,6 +5,7 @@
  * the network. Packages are given whole; adding packages later is not supported.
  */
 
+import { chainManagers } from "./chain.js";
 import { FcmError } from "./errors.js";
 import { filterBySmartSearch } from "./search/index.js";
 import type {
@@ -208,77 +209,10 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
 
 /**
  * A manager whose own resources (held in memory, as one package `MEMORY_PACKAGE`) are looked
- * in first, then `next`. A question that names another package, or a version they do not
- * have, is a miss in memory and goes on to `next`; an error of `next` is its own.
+ * in first, then `next`: a chain of the two (`chainManagers`). A question that names another
+ * package, or a version they do not have, is a miss in memory and goes on to `next`; an error
+ * of `next` is its own.
  */
 export function withMemoryResources(next: CanonicalManager, resources: MemoryResources): CanonicalManager {
-    const memory = createMemoryManager(resources);
-    // The reference ids of the resources in memory: a read is routed by them, never by a prefix
-    // another manager could share.
-    const own = new Set<string>();
-    const ready = memory.searchEntries({}).then((entries) => {
-        for (const e of entries) own.add(e.id);
-    });
-    // As the manager it wraps: nothing is answered before init().
-    let initialized = false;
-    const ensureInitialized = async () => {
-        if (!initialized) throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
-        await ready;
-    };
-    const resolveEntry: CanonicalManager["resolveEntry"] = async (url, options) => {
-        await ensureInitialized();
-        try {
-            return await memory.resolveEntry(url, options);
-        } catch {
-            // The memory manager throws only NOT_FOUND / NO_MATCH: a miss here.
-            return next.resolveEntry(url, options);
-        }
-    };
-    const read: CanonicalManager["read"] = async (reference) => {
-        await ensureInitialized();
-        return own.has(reference.id) ? memory.read(reference) : next.read(reference);
-    };
-    const searchEntries: CanonicalManager["searchEntries"] = async (params) => [
-        ...(await ensureInitialized().then(() => memory.searchEntries(params))),
-        ...(await next.searchEntries(params)),
-    ];
-    return {
-        ...next,
-        init: async () => {
-            const packages = { ...(await memory.init()), ...(await next.init()) };
-            initialized = true;
-            return packages;
-        },
-        packages: async () => {
-            await ensureInitialized();
-            return [...(await memory.packages()), ...(await next.packages())];
-        },
-        resolveEntry,
-        resolve: async (url, options) => read(await resolveEntry(url, options)),
-        read,
-        searchEntries,
-        search: async (params) => Promise.all((await searchEntries(params)).map((e) => read(e))),
-        smartSearch: async (terms, filters) => [
-            ...(await ensureInitialized().then(() => memory.smartSearch(terms, filters))),
-            ...(await next.smartSearch(terms, filters)),
-        ],
-        getSearchParametersForResource: async (resourceType) =>
-            [
-                ...(await ensureInitialized().then(() => memory.getSearchParametersForResource(resourceType))),
-                ...(await next.getSearchParametersForResource(resourceType)),
-            ].sort((a, b) => (a.code || "").localeCompare(b.code || "")),
-        packageJson: async (name) => {
-            await ensureInitialized();
-            return name === MEMORY_PACKAGE.name ? memory.packageJson(name) : next.packageJson(name);
-        },
-        // Torn down with the manager it wraps: nothing is answered again before init().
-        destroy: async () => {
-            initialized = false;
-            await next.destroy();
-        },
-        flushCache: async () => {
-            initialized = false;
-            await next.flushCache();
-        },
-    };
+    return chainManagers(createMemoryManager(resources), next);
 }

@@ -164,6 +164,12 @@ export interface Config {
      * first: a url they have is answered from them, unless the question names another package.
      */
     resources?: Record<string, unknown>[] | Map<string, Record<string, unknown>>;
+    /**
+     * Resolvers of your own (`createResolver`, or any CanonicalManager), asked in order after
+     * `resources` and before the installed packages. A url one of them does not have goes on
+     * to the next; any other error is thrown.
+     */
+    resolvers?: CanonicalManager[];
 }
 
 export interface ResolveMissingConfig {

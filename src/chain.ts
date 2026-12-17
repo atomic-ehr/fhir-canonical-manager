@@ -1,0 +1,177 @@
+/**
+ * A chain of canonical managers asked in order — memory, your own resolvers, the installed
+ * packages. A question one of them does not have (`NOT_FOUND`, `NO_MATCH`) goes on to the
+ * next; any other error is that manager's answer and is thrown. What is searched is searched
+ * in all of them, in order.
+ */
+
+import { FcmError, isFcmError, isNotFound } from "./errors.js";
+import type {
+    CanonicalManager,
+    IndexEntry,
+    PackageId,
+    PackageJson,
+    Reference,
+    Resource,
+    SearchParameter,
+} from "./types/index.js";
+
+const notSupported = (what: string): never => {
+    throw new FcmError("NOT_SUPPORTED", `${what} is not supported here`);
+};
+
+/**
+ * One manager that asks `managers` in order. `init()` initializes every one of them; nothing
+ * is answered before it. A resource is read from the manager that gave its reference id.
+ * Installing packages goes to the first manager that installs them.
+ */
+export function chainManagers(...managers: CanonicalManager[]): CanonicalManager {
+    if (managers.length === 0) throw new FcmError("INVALID_CONFIG", "chainManagers needs at least one manager");
+    // Which manager gave a reference id: a read goes back to it.
+    const owner = new Map<string, CanonicalManager>();
+    const own = (manager: CanonicalManager, entries: IndexEntry[]): IndexEntry[] => {
+        for (const e of entries) if (!owner.has(e.id)) owner.set(e.id, manager);
+        return entries;
+    };
+    let initialized = false;
+    const ensureInitialized = () => {
+        if (!initialized) throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
+    };
+
+    const resolveEntry: CanonicalManager["resolveEntry"] = async (url, options) => {
+        ensureInitialized();
+        // When every manager misses, the answer is the last one's: the chain ends where the
+        // installed packages are, and they say what they say.
+        let miss: unknown;
+        for (const manager of managers) {
+            try {
+                const entry = await manager.resolveEntry(url, options);
+                if (!owner.has(entry.id)) owner.set(entry.id, manager);
+                return entry;
+            } catch (e) {
+                if (!isNotFound(e)) throw e;
+                miss = e;
+            }
+        }
+        throw miss;
+    };
+
+    const read: CanonicalManager["read"] = async (reference: Reference): Promise<Resource> => {
+        ensureInitialized();
+        const known = owner.get(reference.id);
+        if (known) return known.read(reference);
+        // A reference id this chain has not handed out: the manager that has it answers.
+        for (const manager of managers) {
+            try {
+                return await manager.read(reference);
+            } catch (e) {
+                if (!isFcmError(e, "INVALID_REFERENCE")) throw e;
+            }
+        }
+        throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${reference.id}`);
+    };
+
+    const each = async <T>(ask: (manager: CanonicalManager) => Promise<T[]>): Promise<T[]> => {
+        ensureInitialized();
+        const out: T[] = [];
+        for (const manager of managers) out.push(...(await ask(manager)));
+        return out;
+    };
+
+    const searchEntries: CanonicalManager["searchEntries"] = (params) =>
+        each(async (m) => own(m, await m.searchEntries(params)));
+
+    const firstThatDoes = async <T>(what: string, act: (manager: CanonicalManager) => Promise<T>): Promise<T> => {
+        for (const manager of managers) {
+            try {
+                return await act(manager);
+            } catch (e) {
+                if (!isFcmError(e, "NOT_SUPPORTED")) throw e;
+            }
+        }
+        return notSupported(what);
+    };
+
+    return {
+        init: async () => {
+            const packages: Record<string, PackageId> = {};
+            for (const manager of managers) Object.assign(packages, await manager.init());
+            initialized = true;
+            return packages;
+        },
+        destroy: async () => {
+            initialized = false;
+            owner.clear();
+            for (const manager of managers) await manager.destroy();
+        },
+        flushCache: async () => {
+            initialized = false;
+            owner.clear();
+            for (const manager of managers) await manager.flushCache();
+        },
+        packages: () => each((m) => m.packages()),
+        addPackages: (...names) => firstThatDoes("addPackages", (m) => m.addPackages(...names)),
+        addTgzPackage: (config) => firstThatDoes("addTgzPackage", (m) => m.addTgzPackage(config)),
+        addLocalPackage: (config) => firstThatDoes("addLocalPackage", (m) => m.addLocalPackage(config)),
+        resolveEntry,
+        resolve: async (url, options) => read(await resolveEntry(url, options)),
+        read,
+        searchEntries,
+        search: async (params) => Promise.all((await searchEntries(params)).map((e) => read(e))),
+        smartSearch: (terms, filters) => each(async (m) => own(m, await m.smartSearch(terms, filters))),
+        getSearchParametersForResource: async (resourceType): Promise<SearchParameter[]> =>
+            (await each((m) => m.getSearchParametersForResource(resourceType))).sort((a, b) =>
+                (a.code || "").localeCompare(b.code || ""),
+            ),
+        packageJson: async (name): Promise<PackageJson> => {
+            ensureInitialized();
+            for (const manager of managers) {
+                try {
+                    return await manager.packageJson(name);
+                } catch (e) {
+                    if (!isFcmError(e, "PACKAGE_NOT_FOUND")) throw e;
+                }
+            }
+            throw new FcmError("PACKAGE_NOT_FOUND", `Package ${name} not found`);
+        },
+        report: () => managers.flatMap((m) => m.report()),
+    };
+}
+
+/** What a resolver of your own needs to say: where a url is, and the resource behind it. */
+export interface ResolverFunctions {
+    /** The entry for a url; a url it does not have is `FcmError` `NOT_FOUND` (or `NO_MATCH`). */
+    resolveEntry: CanonicalManager["resolveEntry"];
+    /** The resource of an entry it gave. */
+    read: CanonicalManager["read"];
+    /** What it has, for searches; none when not given. */
+    searchEntries?: CanonicalManager["searchEntries"];
+}
+
+/**
+ * A canonical manager of your own, to put in a chain (`Config.resolvers`): it answers a url
+ * and reads what it answered. It installs nothing and has no packages of its own.
+ */
+export function createResolver(functions: ResolverFunctions): CanonicalManager {
+    const searchEntries: CanonicalManager["searchEntries"] = functions.searchEntries ?? (async () => []);
+    return {
+        init: async () => ({}),
+        destroy: async () => {},
+        flushCache: async () => {},
+        packages: async () => [],
+        addPackages: async () => notSupported("addPackages"),
+        addTgzPackage: async () => notSupported("addTgzPackage"),
+        addLocalPackage: async () => notSupported("addLocalPackage"),
+        resolveEntry: functions.resolveEntry,
+        resolve: async (url, options) => functions.read(await functions.resolveEntry(url, options)),
+        read: functions.read,
+        searchEntries,
+        search: async (params) => Promise.all((await searchEntries(params)).map((e) => functions.read(e))),
+        smartSearch: async () => [],
+        getSearchParametersForResource: async () => [],
+        packageJson: async (name) => {
+            throw new FcmError("PACKAGE_NOT_FOUND", `Package ${name} not found`);
+        },
+        report: () => [],
+    };
+}
