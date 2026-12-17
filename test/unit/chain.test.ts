@@ -117,6 +117,55 @@ describe("chainManagers: managers asked in order", () => {
     });
 });
 
+describe("chainManagers: reference ids and order (review)", () => {
+    // Two resolvers that give the same reference id for different resources.
+    const sameId = (url: string) =>
+        createResolver({
+            resolveEntry: async (u) => {
+                if (u !== url) throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${u}`);
+                return { id: "same", resourceType: "StructureDefinition", indexVersion: 1, url, version: "1.0.0" };
+            },
+            read: async (ref) => {
+                if (ref.id !== "same") throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${ref.id}`);
+                return { ...sd(url, "1.0.0"), id: "same" };
+            },
+            searchEntries: async () => [
+                { id: "same", resourceType: "StructureDefinition", indexVersion: 1, url, version: "1.0.0" },
+            ],
+        });
+
+    test("the same id from two resolvers: each resource is read from its own, ids handed out stay", async () => {
+        const chain = chainManagers(sameId(A), sameId(B));
+        await chain.init();
+        const a = await chain.resolveEntry(A);
+        expect((await chain.resolve(A)).url).toBe(A);
+        expect((await chain.resolve(B)).url).toBe(B);
+        expect((await chain.read(a)).url).toBe(A);
+        const found = await chain.search({});
+        expect(found.map((r) => r.url)).toEqual([A, B]);
+        const ids = (await chain.searchEntries({})).map((e) => e.id);
+        expect(new Set(ids).size).toBe(2);
+    });
+
+    test("search parameters: in the order of the chain, not sorted again", async () => {
+        const param = (code: string) => ({ resourceType: "SearchParameter", code, base: ["Patient"] }) as never;
+        const withParams = (code: string): ReturnType<typeof createResolver> => {
+            const r = createResolver({
+                resolveEntry: async (u) => {
+                    throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${u}`);
+                },
+                read: async (ref) => {
+                    throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${ref.id}`);
+                },
+            });
+            return { ...r, getSearchParametersForResource: async () => [param(code)] };
+        };
+        const chain = chainManagers(withParams("z"), withParams("a"));
+        await chain.init();
+        expect((await chain.getSearchParametersForResource("Patient")).map((p) => p.code)).toEqual(["z", "a"]);
+    });
+});
+
 describe("createCanonicalManager({ resolvers }): own resolvers between memory and the packages", () => {
     test("memory first, then the resolvers in order, then the installed packages", async () => {
         const fs = await import("node:fs/promises");

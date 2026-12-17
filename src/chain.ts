@@ -27,12 +27,32 @@ const notSupported = (what: string): never => {
  */
 export function chainManagers(...managers: CanonicalManager[]): CanonicalManager {
     if (managers.length === 0) throw new FcmError("INVALID_CONFIG", "chainManagers needs at least one manager");
-    // Which manager gave a reference id: a read goes back to it.
-    const owner = new Map<string, CanonicalManager>();
-    const own = (manager: CanonicalManager, entries: IndexEntry[]): IndexEntry[] => {
-        for (const e of entries) if (!owner.has(e.id)) owner.set(e.id, manager);
-        return entries;
+    // The reference ids this chain hands out, and where each one goes back to. Two managers
+    // may use the same id for different resources: the second one gets an id of the chain
+    // (`chain-<layer>/<id>`), and a read is given the manager's own id again. An id handed out
+    // once keeps meaning the same resource.
+    const owner = new Map<string, { manager: CanonicalManager; id: string }>();
+    const idOf = new Map<CanonicalManager, Map<string, string>>();
+    const own = (manager: CanonicalManager, entry: IndexEntry): IndexEntry => {
+        let ids = idOf.get(manager);
+        if (!ids) {
+            ids = new Map();
+            idOf.set(manager, ids);
+        }
+        let id = ids.get(entry.id);
+        if (id === undefined) {
+            const taken = owner.get(entry.id);
+            id =
+                taken === undefined || (taken.manager === manager && taken.id === entry.id)
+                    ? entry.id
+                    : `chain-${managers.indexOf(manager)}/${entry.id}`;
+            owner.set(id, { manager, id: entry.id });
+            ids.set(entry.id, id);
+        }
+        return id === entry.id ? entry : { ...entry, id };
     };
+    const ownAll = (manager: CanonicalManager, entries: IndexEntry[]): IndexEntry[] =>
+        entries.map((e) => own(manager, e));
     let initialized = false;
     const ensureInitialized = () => {
         if (!initialized) throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
@@ -45,9 +65,7 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
         let miss: unknown;
         for (const manager of managers) {
             try {
-                const entry = await manager.resolveEntry(url, options);
-                if (!owner.has(entry.id)) owner.set(entry.id, manager);
-                return entry;
+                return own(manager, await manager.resolveEntry(url, options));
             } catch (e) {
                 if (!isNotFound(e)) throw e;
                 miss = e;
@@ -59,7 +77,7 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
     const read: CanonicalManager["read"] = async (reference: Reference): Promise<Resource> => {
         ensureInitialized();
         const known = owner.get(reference.id);
-        if (known) return known.read(reference);
+        if (known) return known.manager.read({ ...reference, id: known.id });
         // A reference id this chain has not handed out: the manager that has it answers.
         for (const manager of managers) {
             try {
@@ -79,7 +97,7 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
     };
 
     const searchEntries: CanonicalManager["searchEntries"] = (params) =>
-        each(async (m) => own(m, await m.searchEntries(params)));
+        each(async (m) => ownAll(m, await m.searchEntries(params)));
 
     const firstThatDoes = async <T>(what: string, act: (manager: CanonicalManager) => Promise<T>): Promise<T> => {
         for (const manager of managers) {
@@ -102,11 +120,13 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
         destroy: async () => {
             initialized = false;
             owner.clear();
+            idOf.clear();
             for (const manager of managers) await manager.destroy();
         },
         flushCache: async () => {
             initialized = false;
             owner.clear();
+            idOf.clear();
             for (const manager of managers) await manager.flushCache();
         },
         packages: () => each((m) => m.packages()),
@@ -118,11 +138,10 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
         read,
         searchEntries,
         search: async (params) => Promise.all((await searchEntries(params)).map((e) => read(e))),
-        smartSearch: (terms, filters) => each(async (m) => own(m, await m.smartSearch(terms, filters))),
-        getSearchParametersForResource: async (resourceType): Promise<SearchParameter[]> =>
-            (await each((m) => m.getSearchParametersForResource(resourceType))).sort((a, b) =>
-                (a.code || "").localeCompare(b.code || ""),
-            ),
+        smartSearch: (terms, filters) => each(async (m) => ownAll(m, await m.smartSearch(terms, filters))),
+        // In the order of the chain, as each manager gives them — not sorted again.
+        getSearchParametersForResource: (resourceType): Promise<SearchParameter[]> =>
+            each((m) => m.getSearchParametersForResource(resourceType)),
         packageJson: async (name): Promise<PackageJson> => {
             ensureInitialized();
             for (const manager of managers) {

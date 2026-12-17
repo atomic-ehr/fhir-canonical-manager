@@ -757,8 +757,11 @@ await manager.resolve('http://hl7.org/fhir/StructureDefinition/Patient'); // fro
 A manager is a chain asked in order: the `resources` in memory, then `resolvers` (in the order
 given), then the installed packages. A url one of them does not have (`NOT_FOUND`,
 `NO_MATCH`) goes on to the next; any other error is that resolver's answer and is thrown —
-the next one is not asked. A resource is read from the resolver that gave its reference id;
-searches, `packages` and search parameters see all of them, in order. Installing packages
+the next one is not asked. A resource is read from the resolver that gave its reference id
+(when two resolvers use the same id for different resources, the chain gives the second one
+an id of its own, `chain-<layer>/<id>`); searches, `packages` and search parameters see all
+of them, in the order of the chain. A `read` of an id a resolver did not give should throw
+`INVALID_REFERENCE`, so the chain can ask the next one. Installing packages
 goes to the installed packages.
 
 A resolver of your own is any `CanonicalManager`; `createResolver` makes one from two
@@ -774,7 +777,12 @@ const fshProject = createResolver({
         if (!sd) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
         return { id: `fsh/${url}`, resourceType: 'StructureDefinition', indexVersion: 1, url, version: sd.version };
     },
-    read: async (ref) => compiled.get(ref.id.slice('fsh/'.length)),
+    read: async (ref) => {
+        const sd = ref.id.startsWith('fsh/') ? compiled.get(ref.id.slice('fsh/'.length)) : undefined;
+        // An id it did not give: say so, and the chain asks the next resolver.
+        if (!sd) throw new FcmError('INVALID_REFERENCE', `Invalid reference ID: ${ref.id}`);
+        return sd;
+    },
 });
 
 const manager = CanonicalManager({
