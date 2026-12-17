@@ -95,8 +95,8 @@ export const readPatchedPackageJson = async (
     let packageJson: PackageJson;
     try {
         packageJson = JSON.parse(await afs.readFile(packageJsonPath, "utf8")) as PackageJson;
-    } catch {
-        return undefined;
+    } catch (error) {
+        throw new FcmError("PACKAGE_INVALID", `Cannot read ${packageJsonPath}`, { cause: error });
     }
     if (typeof packageJson.name !== "string" || typeof packageJson.version !== "string") {
         return packageJson;

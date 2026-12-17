@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { computeCacheKey, createCacheRecord, loadCacheRecordFromDisk, saveCacheRecordToDisk } from "../../../src/cache";
+import {
+    computeCacheKey,
+    createCacheRecord,
+    flushCache,
+    loadCacheRecordFromDisk,
+    saveCacheRecordToDisk,
+} from "../../../src/cache";
+import { isFcmError } from "../../../src/errors";
 import type { CacheData, ReferenceMetadata } from "../../../src/types";
 
 describe("Cache Module", () => {
@@ -168,7 +175,7 @@ describe("Cache Module", () => {
             expect(loaded).toBeUndefined();
         });
 
-        test("should return undefined for invalid JSON", async () => {
+        test("a cache index that is not JSON is CACHE_FAILED, not an empty cache", async () => {
             const cacheDir = path.join(tempDir, "cache");
             await fs.mkdir(cacheDir, { recursive: true });
 
@@ -177,9 +184,15 @@ describe("Cache Module", () => {
             await fs.mkdir(cacheSubdir, { recursive: true });
             await fs.writeFile(path.join(cacheSubdir, "index.v2.json"), "invalid json content");
 
-            const loaded = await loadCacheRecordFromDisk(cacheDir, cacheKey);
+            const error = await loadCacheRecordFromDisk(cacheDir, cacheKey).catch((e) => e);
+            expect(isFcmError(error, "CACHE_FAILED")).toBe(true);
+        });
 
-            expect(loaded).toBeUndefined();
+        test("a cache index that is a folder is CACHE_FAILED", async () => {
+            const cacheKey = computeCacheKey("bun", ["test-package"]);
+            await fs.mkdir(path.join(tempDir, cacheKey, "index.v2.json"), { recursive: true });
+            const error = await loadCacheRecordFromDisk(tempDir, cacheKey).catch((e) => e);
+            expect(isFcmError(error, "CACHE_FAILED")).toBe(true);
         });
 
         test("should return undefined when directory does not exist", async () => {
@@ -187,6 +200,36 @@ describe("Cache Module", () => {
             const loaded = await loadCacheRecordFromDisk("/non/existent/path", cacheKey);
             expect(loaded).toBeUndefined();
         });
+    });
+
+    describe("flushCache", () => {
+        test("no working directory: nothing to do", async () => {
+            await flushCache(path.join(tempDir, "nowhere"));
+        });
+
+        test("removes the cache records and the README, keeps the rest", async () => {
+            const key = computeCacheKey("bun", ["a"]);
+            await fs.mkdir(path.join(tempDir, key), { recursive: true });
+            await fs.writeFile(path.join(tempDir, "README.md"), "x");
+            await fs.mkdir(path.join(tempDir, "other"));
+            await flushCache(tempDir);
+            expect((await fs.readdir(tempDir)).toSorted()).toEqual(["other"]);
+        });
+
+        test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+            "a working directory that cannot be read is CACHE_FAILED",
+            async () => {
+                const locked = path.join(tempDir, "locked");
+                await fs.mkdir(locked);
+                await fs.chmod(locked, 0o000);
+                try {
+                    const error = await flushCache(locked).catch((e) => e);
+                    expect(isFcmError(error, "CACHE_FAILED")).toBe(true);
+                } finally {
+                    await fs.chmod(locked, 0o755);
+                }
+            },
+        );
     });
 
     describe("Cache integration", () => {

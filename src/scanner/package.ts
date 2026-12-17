@@ -5,6 +5,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtendedCache } from "../cache.js";
+import { FcmError } from "../errors.js";
 import { fileExists } from "../fs/index.js";
 import { applyPatches } from "../patches.js";
 import type { PackageIndexMode, PackageJson, Patches, PatchReportSink } from "../types/index.js";
@@ -44,7 +45,7 @@ const loadResources = async (
 
     // No usable shipped index → scan the directory.
     if (mode === "regenerate" || !(await fileExists(path.join(packagePath, ".index.json")))) {
-        const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath));
+        const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath, report));
         if (count > 0) {
             console.warn(`Warning: index generated for ${packageJson.name} (${count} resources)`);
         }
@@ -57,7 +58,7 @@ const loadResources = async (
     if (!result.ok) {
         if (mode === "recover") {
             console.warn(`Recovered ${pkgId}: .index.json is ${result.reason}; scanning directory instead.`);
-            const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath));
+            const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath, report));
             report({
                 kind: "index-recovery",
                 package: { name: packageJson.name, version: packageJson.version },
@@ -109,8 +110,10 @@ export const loadPackage = async (
         );
         if (result) parsed = result;
         packageJson = parsed as PackageJson;
-    } catch {
-        return undefined;
+    } catch (error) {
+        // The package is there but cannot be read: a broken package.json, a disk error or a
+        // failed patch is not "no package".
+        throw new FcmError("PACKAGE_INVALID", `Cannot read the package at ${packagePath}`, { cause: error });
     }
 
     // Always register

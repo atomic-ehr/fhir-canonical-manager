@@ -5,8 +5,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtendedCache } from "../cache.js";
+import { FcmError, isMissingFile } from "../errors.js";
 import { fileExists } from "../fs/index.js";
-import type { IndexEntry, PackageJson } from "../types/index.js";
+import type { IndexEntry, PackageJson, PatchReportSink } from "../types/index.js";
 import { parseIndex } from "./parser.js";
 
 /** A resource discovered from an index or directory scan, not yet committed to the cache. */
@@ -71,37 +72,41 @@ export const collectFromIndex = async (
 
 /**
  * Read FHIR resources directly from a directory (no `.index.json`), collecting entries
- * **without** mutating the cache. Files without `resourceType`/`url` or that fail to
- * parse are skipped.
+ * **without** mutating the cache. A JSON file without `resourceType` / `url` is not a
+ * resource; a file that cannot be read or parsed is skipped and said so in `report`
+ * (`kind: "skipped"`). A folder that is not there holds nothing; one that cannot be read is
+ * an error.
  */
-export const collectFromDirectory = async (dirPath: string): Promise<CollectedEntry[]> => {
+export const collectFromDirectory = async (dirPath: string, report: PatchReportSink): Promise<CollectedEntry[]> => {
     const entries: CollectedEntry[] = [];
 
+    let dirents: import("node:fs").Dirent[];
     try {
-        const dirents = await fs.readdir(dirPath, { withFileTypes: true });
-        for (const dirent of dirents) {
-            if (!dirent.isFile() || !dirent.name.endsWith(".json")) continue;
-            if (dirent.name === "package.json" || dirent.name === ".index.json") continue;
+        dirents = await fs.readdir(dirPath, { withFileTypes: true });
+    } catch (error) {
+        if (isMissingFile(error)) return entries;
+        throw new FcmError("IO_FAILED", `Cannot read the folder ${dirPath}`, { cause: error });
+    }
+    for (const dirent of dirents) {
+        if (!dirent.isFile() || !dirent.name.endsWith(".json")) continue;
+        if (dirent.name === "package.json" || dirent.name === ".index.json") continue;
 
-            const filePath = path.join(dirPath, dirent.name);
-            try {
-                const resource = JSON.parse(await fs.readFile(filePath, "utf-8"));
-                if (!resource.resourceType || !resource.url) continue;
-                entries.push({
-                    filePath,
-                    resourceType: resource.resourceType,
-                    url: resource.url,
-                    version: resource.version,
-                    kind: resource.kind,
-                    type: resource.type,
-                    indexVersion: 0,
-                });
-            } catch {
-                // Skip files that can't be parsed
-            }
+        const filePath = path.join(dirPath, dirent.name);
+        try {
+            const resource = JSON.parse(await fs.readFile(filePath, "utf-8"));
+            if (!resource.resourceType || !resource.url) continue;
+            entries.push({
+                filePath,
+                resourceType: resource.resourceType,
+                url: resource.url,
+                version: resource.version,
+                kind: resource.kind,
+                type: resource.type,
+                indexVersion: 0,
+            });
+        } catch (error) {
+            report({ kind: "skipped", file: filePath, reason: error instanceof Error ? error.message : String(error) });
         }
-    } catch {
-        // Silently ignore directory scan errors
     }
 
     return entries;

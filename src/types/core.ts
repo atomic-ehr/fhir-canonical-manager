@@ -89,7 +89,11 @@ export type ReportEntry =
       }
     | { kind: "exclusion"; package: PackageId; url: string; reason: string }
     | { kind: "deprecation"; message: string }
-    | { kind: "fetched"; url: string; package: PackageId; from: "catalog" };
+    | { kind: "fetched"; url: string; package: PackageId; from: "catalog" }
+    /** A file of a package that is not read as a resource: not JSON, or not readable. */
+    | { kind: "skipped"; file: string; reason: string }
+    /** resolveMissing could not look: the catalog or a download failed, or `maxInstalls` ran out. Not remembered as an absence. */
+    | { kind: "fetch-failed"; url: string; package?: { name: string; version: string }; reason: string };
 
 /** Diagnostics sink passed to patches as their second argument. */
 export type PatchReportSink = (entry: ReportEntry) => void;
@@ -170,6 +174,8 @@ export interface Config {
      * to the next; any other error is thrown.
      */
     resolvers?: CanonicalManager[];
+    /** Do not install the `dependencies` of local packages (`addLocalPackage`). Default false. */
+    skipLocalDependencyInstall?: boolean;
 }
 
 export interface ResolveMissingConfig {
@@ -181,6 +187,8 @@ export interface ResolveMissingConfig {
     maxInstalls?: number;
     /** The fetch used for the catalog and the downloads. Default `globalThis.fetch`. */
     fetch?: typeof fetch;
+    /** Also take the core packages (`hl7.fhir.rN.core`, `.expansions`, `.elements`) from the catalog. Default false: the core is installed on purpose, never fetched for one url. */
+    allowCore?: boolean;
 }
 
 export interface TgzPackageConfig {

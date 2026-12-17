@@ -45,7 +45,7 @@ export const installTgzPackage = async (
     const dependencies = rootPackageJson.dependencies || {};
 
     for (const [depName, depVersion] of Object.entries(dependencies)) {
-        if (depVersion === archivePath || (depVersion as string).includes(archivePath)) {
+        if (sameArchive(depVersion as string, archivePath)) {
             const pkgPath = depName.startsWith("@")
                 ? Path.join(destPath, "node_modules", ...depName.split("/"))
                 : Path.join(destPath, "node_modules", depName);
@@ -76,6 +76,14 @@ export const installTgzPackage = async (
     }
 
     throw new FcmError("INSTALL_FAILED", `Failed to identify installed package from tgz: ${archivePath}`);
+};
+
+// The dependency the package manager wrote for an archive: the path itself or `file:<path>`,
+// relative to the folder or absolute. Compared as one resolved path — never by a substring,
+// which would take another archive whose name starts the same way.
+export const sameArchive = (spec: string, archivePath: string): boolean => {
+    const path = spec.startsWith("file:") ? spec.slice("file:".length) : spec;
+    return Path.resolve(path) === Path.resolve(archivePath);
 };
 
 const generateIndexJson = async (targetPath: string): Promise<void> => {
@@ -111,7 +119,11 @@ const generateIndexJson = async (targetPath: string): Promise<void> => {
 
             files.push(indexEntry);
         } catch (e) {
-            console.error("Error while creating index.json", e);
+            // A local folder is a package the caller named: a file in it that cannot be read is
+            // an error, not a resource that silently is not there.
+            throw new FcmError("INSTALL_FAILED", `Cannot read ${filePath} of the local package ${targetPath}`, {
+                cause: e,
+            });
         }
     }
 

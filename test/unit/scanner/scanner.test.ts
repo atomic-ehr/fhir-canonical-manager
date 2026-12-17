@@ -715,4 +715,55 @@ describe("Scanner Module", () => {
             expect(cache.entries["http://example.com/Scoped"]).toHaveLength(1);
         });
     });
+
+    describe('a package that is there but cannot be read is not "no package"', () => {
+        test("a package.json that is not JSON is PACKAGE_INVALID", async () => {
+            const cache = createCacheRecord();
+            const packagePath = path.join(tempDir, "broken");
+            await fs.mkdir(packagePath, { recursive: true });
+            await fs.writeFile(path.join(packagePath, "package.json"), "{ not json");
+            await expect(loadPackage(packagePath, cache, mkScanOptions())).rejects.toMatchObject({
+                code: "PACKAGE_INVALID",
+            });
+        });
+
+        test("a patch that fails on package.json is PACKAGE_INVALID", async () => {
+            const cache = createCacheRecord();
+            const packagePath = path.join(tempDir, "patched");
+            await fs.mkdir(packagePath, { recursive: true });
+            await fs.writeFile(path.join(packagePath, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+            const patches = {
+                packageJson: [
+                    () => {
+                        throw new Error("patch failed");
+                    },
+                ],
+            } as unknown as Partial<Patches>;
+            await expect(loadPackage(packagePath, cache, mkScanOptions({ patches }))).rejects.toMatchObject({
+                code: "PACKAGE_INVALID",
+            });
+        });
+
+        test("a resource file that cannot be parsed is skipped and said so in the report", async () => {
+            const cache = createCacheRecord();
+            const packagePath = path.join(tempDir, "no-index");
+            await fs.mkdir(packagePath, { recursive: true });
+            await fs.writeFile(path.join(packagePath, "package.json"), JSON.stringify({ name: "q", version: "1.0.0" }));
+            await fs.writeFile(
+                path.join(packagePath, "Good.json"),
+                JSON.stringify({
+                    resourceType: "StructureDefinition",
+                    id: "Good",
+                    url: "http://example.com/Good",
+                }),
+            );
+            await fs.writeFile(path.join(packagePath, "Bad.json"), "{ not json");
+            const entries: unknown[] = [];
+            await loadPackage(packagePath, cache, mkScanOptions({ report: (e) => void entries.push(e) }));
+            expect(cache.entries["http://example.com/Good"]).toHaveLength(1);
+            expect(entries).toContainEqual(
+                expect.objectContaining({ kind: "skipped", file: expect.stringContaining("Bad.json") }),
+            );
+        });
+    });
 });

@@ -430,6 +430,90 @@ describe("resolveMissing", () => {
         expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
     });
 
+    test("a download that failed is not remembered as an absence; the failure is in report()", async () => {
+        const served = twoVersions();
+        const files = { ...served.files };
+        served.files = {};
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        const failed = m.report().filter((e) => e.kind === "fetch-failed");
+        expect(failed.map((e) => (e as { reason: string }).reason)).toEqual([
+            "https://cdn.test/f-2.0.0.tgz: HTTP 404",
+            "https://cdn.test/f-1.0.0.tgz: HTTP 404",
+        ]);
+        served.files = files;
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+    });
+
+    test("a catalog that does not answer, or answers with no list, is in report()", async () => {
+        const served = twoVersions();
+        served.catalogDown = true;
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(m.report().filter((e) => e.kind === "fetch-failed")).toEqual([
+            { kind: "fetch-failed", url: PROFILE, reason: "catalog: HTTP 503" },
+        ]);
+    });
+
+    test("maxInstalls running out is in report()", async () => {
+        const served = twoVersions();
+        delete served.files["https://cdn.test/f-2.0.0.tgz"];
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        const reasons = m
+            .report()
+            .filter((e) => e.kind === "fetch-failed")
+            .map((e) => (e as { reason: string }).reason);
+        expect(reasons).toContain("maxInstalls reached");
+    });
+
+    test("the core is taken from the catalog only with allowCore", async () => {
+        const coreOnly = (): Served => {
+            const served = twoVersions();
+            served.catalog[PROFILE] = (served.catalog[PROFILE] as Array<{ name: string }>).filter(
+                (e) => e.name === "hl7.fhir.r4.core",
+            );
+            return served;
+        };
+        const without = server(coreOnly());
+        const m1 = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: without.fetch },
+        });
+        await m1.init();
+        await expect(m1.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(without.requests.filter((u) => u.endsWith(".tgz"))).toEqual([]);
+
+        const withCore = server(coreOnly());
+        const m2 = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: withCore.fetch, allowCore: true },
+        });
+        await m2.init();
+        await expect(m2.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(withCore.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/core.tgz"]);
+    });
+
     test("a source context orders what passes the filters; it does not replace them", async () => {
         const s = server(twoVersions());
         const m = CanonicalManager({

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isFcmError } from "../../../src/errors";
 import { ensureDir, fileExists } from "../../../src/fs";
 
 describe("File System Utilities", () => {
@@ -45,12 +46,25 @@ describe("File System Utilities", () => {
             expect(exists).toBe(true);
         });
 
-        test("should handle permission errors gracefully", async () => {
-            // This test might not work on all systems
-            const filePath = "/root/cannot-access";
+        // Only "not there" is absence: a folder that cannot be read is an error. Root reads
+        // everything, and Windows has no such modes — there the case cannot be made.
+        const cannotDenyAccess = process.platform === "win32" || process.getuid?.() === 0;
+        test.skipIf(cannotDenyAccess)("a path that cannot be checked is an error, not absent", async () => {
+            const locked = path.join(tempDir, "locked");
+            await fs.mkdir(locked);
+            await fs.chmod(locked, 0o000);
+            try {
+                const error = await fileExists(path.join(locked, "inside.txt")).catch((e: unknown) => e);
+                expect(isFcmError(error, "IO_FAILED")).toBe(true);
+            } finally {
+                await fs.chmod(locked, 0o755);
+            }
+        });
 
-            const exists = await fileExists(filePath);
-            expect(exists).toBe(false);
+        test("a part of the path that is a file is absence, not an error", async () => {
+            const filePath = path.join(tempDir, "plain.txt");
+            await fs.writeFile(filePath, "x");
+            expect(await fileExists(path.join(filePath, "inside.txt"))).toBe(false);
         });
     });
 
@@ -84,12 +98,12 @@ describe("File System Utilities", () => {
             expect(stats.isDirectory()).toBe(true);
         });
 
-        test("should handle file existing at path gracefully", async () => {
+        test("a file where the folder should be is an error, not ignored", async () => {
             const filePath = path.join(tempDir, "file.txt");
             await fs.writeFile(filePath, "content");
 
-            // Should not throw, but also won't create directory
-            await ensureDir(filePath);
+            const error = await ensureDir(filePath).catch((e: unknown) => e);
+            expect(isFcmError(error, "IO_FAILED")).toBe(true);
 
             const stats = await fs.stat(filePath);
             expect(stats.isFile()).toBe(true);

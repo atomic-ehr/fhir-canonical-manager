@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { installLocalFolder } from "../../../src/local";
+import { isFcmError } from "../../../src";
+import { installLocalFolder, sameArchive } from "../../../src/local";
 
 const RESOURCE_CONTENT = {
     resourceType: "StructureDefinition",
@@ -132,5 +133,45 @@ describe("installLocalFolder", () => {
         // Verify dependencies were added
         expect(pkgJson.dependencies?.["hl7.fhir.r4.core"]).toBe("4.0.1");
         expect(pkgJson.dependencies?.["another.pkg"]).toBe("2.0.0");
+    });
+});
+
+describe("a local folder without .index.json: every resource file is read", () => {
+    const tmpRoot = path.join(process.cwd(), "tmp", "local-index-tests");
+    const sourceDir = path.join(tmpRoot, "source");
+    const destDir = path.join(tmpRoot, "workspace");
+
+    afterAll(async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    });
+
+    test("a file that is not JSON is an error, not a resource that silently is not there", async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(sourceDir, { recursive: true });
+        await fs.writeFile(path.join(sourceDir, "StructureDefinition-Good.json"), JSON.stringify(RESOURCE_CONTENT));
+        await fs.writeFile(path.join(sourceDir, "StructureDefinition-Broken.json"), "{ not json");
+        let error: unknown;
+        try {
+            await installLocalFolder({ name: "broken.pkg", version: "1.0.0", path: sourceDir }, destDir);
+        } catch (e) {
+            error = e;
+        }
+        expect(isFcmError(error, "INSTALL_FAILED")).toBe(true);
+        expect((error as Error).message).toContain("StructureDefinition-Broken.json");
+    });
+});
+
+describe("sameArchive: the dependency the package manager wrote for an archive", () => {
+    test("the path itself, or file:<path>, relative or absolute", () => {
+        const archive = path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz");
+        expect(sameArchive(archive, archive)).toBe(true);
+        expect(sameArchive(`file:${archive}`, archive)).toBe(true);
+        expect(sameArchive(path.relative(process.cwd(), archive), archive)).toBe(true);
+    });
+
+    test("another archive whose name starts the same way is not it", () => {
+        const archive = path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz");
+        expect(sameArchive(`file:${archive}.old`, archive)).toBe(false);
+        expect(sameArchive(path.join(process.cwd(), "tmp", "pkg-1.0.0.tgz-1"), archive)).toBe(false);
     });
 });

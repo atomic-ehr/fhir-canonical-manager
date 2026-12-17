@@ -306,6 +306,7 @@ interface Config {
   /** @deprecated use `packageIndex` */
   ignorePackageIndex?: boolean;
   resolveMissing?: ResolveMissingConfig; // Off by default — see "Finding what is not installed"
+  skipLocalDependencyInstall?: boolean; // Local packages: do not install their dependencies (was the env FCM_SKIP_LOCAL_DEP_INSTALL)
 }
 ```
 
@@ -405,6 +406,8 @@ const report = manager.report(); // ReportEntry[]
 //   | { kind: "exclusion"; package; url; reason }
 //   | { kind: "deprecation"; message }
 //   | { kind: "fetched"; url; package; from: "catalog" }   // resolveMissing
+//   | { kind: "fetch-failed"; url; package?; reason }       // resolveMissing: catalog, download or install failed
+//   | { kind: "skipped"; file; reason }                     // a resource file of a package that could not be read
 ```
 
 Returns a record of every defect-handling action taken (index recoveries, exclusions,
@@ -431,6 +434,7 @@ const manager = CanonicalManager({
         catalog: "https://packages2.fhir.org/packages", // GET <catalog>/catalog?canonical=<url>
         fhirVersion: "4.0.1",                           // only packages of this FHIR version
         maxInstalls: 10,                                // per manager; default 10
+        allowCore: false,                               // the core packages from the catalog too; default false
         // fetch: myFetch,                              // default globalThis.fetch
     },
 });
@@ -447,7 +451,7 @@ await manager.resolveEntry(
   version) comes first. The version of a package is not the version of a resource in it.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the core packages
-  (`hl7.fhir.rN.core` / `expansions` / `elements`) are never installed this way; with
+  (`hl7.fhir.rN.core` / `expansions` / `elements`) are not installed this way unless `allowCore: true`; with
   `package` asked for, only that package. Order: the version the package in
   `sourceContext` depends on, then the version asked for, then the newest (semver: a
   pre-release is older than its release).
@@ -552,6 +556,9 @@ messages are as before.
 | `NO_PACKAGE_MANAGER` | neither bun nor npm is found and `packageManager` is not set |
 | `INSTALL_FAILED` | a package could not be installed: the `.tgz` or folder is missing, holds no FHIR resources, or bun / npm failed (`cause` holds the original error) |
 | `INVALID_PACKAGE_REF` | a package reference is not `name@version` (or a path) |
+| `PACKAGE_INVALID` | an installed package whose `package.json` is not JSON, or a patch that failed on it (`cause`) |
+| `CACHE_FAILED` | the cache folder or its index exists but cannot be read, parsed or removed (`cause`); `flushCache()` and a new `init()` rebuild it |
+| `IO_FAILED` | a file or folder that exists cannot be read or created (permissions, a file where a folder should be) (`cause`) |
 | `NOT_SUPPORTED` | `addPackages` / `addTgzPackage` / `addLocalPackage` of a manager in memory (`createMemoryManager`) |
 
 ```typescript
@@ -566,6 +573,11 @@ try {
 ```
 
 `isFcmError(e, code?)` checks the class and, when given, the code.
+
+Only "there is no such file" is read as absence. Anything else — a file that cannot be read,
+JSON that does not parse, a download that failed — is an error, or, where the manager can go
+on without it, an entry of `report()`: a failed download is never remembered as "this
+definition does not exist".
 
 ### `read(reference): Promise<Resource>`
 

@@ -16,7 +16,7 @@ import {
 } from "../cache.js";
 import { chainManagers } from "../chain.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
-import { FcmError } from "../errors.js";
+import { FcmError, isMissingFile } from "../errors.js";
 import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder, installTgzPackage } from "../local.js";
 import { createMemoryManager } from "../memory.js";
@@ -120,6 +120,8 @@ const MAX_UNPACKED = 512 * 1024 * 1024;
  * with the same bytes is used again (`fileBefore`); one with other bytes under that name is
  * neither read nor overwritten — the next free `-1`, `-2` … name is taken.
  */
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 const placeArchive = async (
     dir: string,
     candidate: { name: string; version: string },
@@ -129,7 +131,11 @@ const placeArchive = async (
     for (let n = 0; ; n++) {
         const name = `${candidate.name}-${candidate.version}-${digest}${n ? `-${n}` : ""}.tgz`;
         const archivePath = Path.resolve(Path.join(dir, name));
-        const existing = await afs.readFile(archivePath).catch(() => undefined);
+        // Only "no such file" means the name is free; a file that cannot be read is an error.
+        const existing = await afs.readFile(archivePath).catch((error: unknown) => {
+            if (isMissingFile(error)) return undefined;
+            throw new FcmError("IO_FAILED", `Cannot read ${archivePath}`, { cause: error });
+        });
         if (!existing) {
             await afs.writeFile(archivePath, bytes);
             return { archivePath, fileBefore: false };
@@ -325,7 +331,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             Object.values(packagesRecord).map(async (pkg) => {
                 if (!pkg.path) return true;
                 const current = await readPatchedPackageJson(pkg.path, patches, () => {});
-                return current === undefined || JSON.stringify(current) === JSON.stringify(pkg.packageJson);
+                // A package whose package.json is gone is not the package the record was made of.
+                return current !== undefined && JSON.stringify(current) === JSON.stringify(pkg.packageJson);
             }),
         );
         return checks.every(Boolean);
@@ -345,6 +352,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const { sink: reportSink, entries: reportEntries } = createReportSink();
     // What resolveMissing installed: kept across rebuilds (destroy() clears reportEntries).
     const fetchedEntries: ReportEntry[] = [];
+    const failedFetch = (url: string, pkg: { name: string; version: string } | undefined, reason: string): void => {
+        fetchedEntries.push({ kind: "fetch-failed", url, ...(pkg ? { package: pkg } : {}), reason });
+    };
     // A question resolveMissing could not answer (url + version + package + context): not asked again.
     const missingKeys = new Set<string>();
     let installsLeft = config.resolveMissing?.maxInstalls ?? 10;
@@ -370,7 +380,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const effectivePatches = resolveEffectivePatch(config);
 
     const installConfiguredLocalPackages = async (npmPackagePath: string): Promise<void> => {
-        const skipDependencyInstall = process.env.FCM_SKIP_LOCAL_DEP_INSTALL === "1";
+        const skipDependencyInstall = config.skipLocalDependencyInstall === true;
         for (const entry of localPackages.values()) {
             await installLocalFolder(entry.config, npmPackagePath);
             if (!skipDependencyInstall && entry.config.dependencies && entry.config.dependencies.length > 0) {
@@ -831,19 +841,26 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 headers: { Accept: "application/json" },
             });
             // A catalog that does not answer is not an answer: nothing is remembered.
-            if (!res.ok) return false;
+            if (!res.ok) {
+                failedFetch(canonicalUrl, undefined, `catalog: HTTP ${res.status}`);
+                return false;
+            }
             body = await res.json();
-        } catch {
+        } catch (error) {
+            failedFetch(canonicalUrl, undefined, `catalog: ${messageOf(error)}`);
             return false;
         }
-        if (!Array.isArray(body)) return false;
+        if (!Array.isArray(body)) {
+            failedFetch(canonicalUrl, undefined, "catalog: the answer is not a list");
+            return false;
+        }
         const fhir = majorMinor(rm.fhirVersion);
         const candidates = (body as CatalogEntry[]).filter(
             (e) =>
                 typeof e?.name === "string" &&
                 typeof e?.version === "string" &&
                 typeof e?.fhirVersion === "string" &&
-                !CORE_PACKAGE.test(e.name) &&
+                (rm.allowCore === true || !CORE_PACKAGE.test(e.name)) &&
                 majorMinor(e.fhirVersion) === fhir &&
                 (!options?.package || e.name === options.package),
         );
@@ -856,8 +873,14 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         candidates.sort((a, b) => rank(b) - rank(a) || compareVersions(b.version, a.version));
 
         const dir = Path.join(workingDir, "resolve-missing");
+        // An absence is remembered only when every candidate was looked at and none failed:
+        // a download that failed, or a budget that ran out, says nothing about the url.
+        let failed = false;
         for (const candidate of candidates) {
-            if (installsLeft <= 0) return false;
+            if (installsLeft <= 0) {
+                failedFetch(canonicalUrl, undefined, "maxInstalls reached");
+                return false;
+            }
             // The index holds one version of a package: a version of a package that is already
             // there is never installed over it (that would take away what an earlier answer
             // gave). Asking for another version of such a package is a miss.
@@ -865,11 +888,18 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             installsLeft -= 1;
             const tgzUrl = candidate.url ?? `${catalog}/${candidate.name}/${candidate.version}`;
             let bytes: Uint8Array;
+            const candidateId = { name: candidate.name, version: candidate.version };
             try {
                 const res = await doFetch(tgzUrl);
-                if (!res.ok) continue;
+                if (!res.ok) {
+                    failed = true;
+                    failedFetch(canonicalUrl, candidateId, `${tgzUrl}: HTTP ${res.status}`);
+                    continue;
+                }
                 bytes = new Uint8Array(await res.arrayBuffer());
-            } catch {
+            } catch (error) {
+                failed = true;
+                failedFetch(canonicalUrl, candidateId, `${tgzUrl}: ${messageOf(error)}`);
                 continue;
             }
             const pkg = packageJsonOfTgz(bytes);
@@ -900,7 +930,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             let id: PackageId;
             try {
                 id = await addTgzPackage({ archivePath });
-            } catch {
+            } catch (error) {
+                failed = true;
+                failedFetch(canonicalUrl, candidateId, `install: ${messageOf(error)}`);
                 await undo();
                 continue;
             }
@@ -910,7 +942,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             }
             await undo();
         }
-        missingKeys.add(key);
+        if (!failed) missingKeys.add(key);
         return false;
     };
 

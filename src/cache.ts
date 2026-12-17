@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
+import { FcmError, isMissingFile } from "./errors.js";
 import { createReferenceManager, type ReferenceManager } from "./reference.js";
 import type { CacheData, CacheKey, IndexCache, PackageInfo, PackageManager } from "./types/index.js";
 
@@ -38,8 +39,11 @@ export const calculatePackageLockHash = async (npmPackagePath: string): Promise<
         try {
             const content = await afs.readFile(lockPath);
             return createHash("sha256").update(content).digest("hex");
-        } catch {
-            // Ignore missing files and try the next option
+        } catch (error) {
+            // Only "not there" sends us to the next lock file; any other failure is one.
+            if (!isMissingFile(error)) {
+                throw new FcmError("CACHE_FAILED", `Cannot read ${lockPath}`, { cause: error });
+            }
         }
     }
     return undefined;
@@ -54,13 +58,25 @@ export const createCacheRecord = (): ExtendedCache => {
     };
 };
 
+/** The cache index of this key, or undefined when there is none. A file that is there but cannot
+ *  be read or is not JSON is a failure (CACHE_FAILED): `flushCache()` removes it. */
 export const loadCacheRecordFromDisk = async (pwd: string, cacheKey: CacheKey): Promise<CacheData | undefined> => {
+    const { cacheIndexFile } = cacheRecordPathsFromKey(pwd, cacheKey);
+    let content: string;
     try {
-        const { cacheIndexFile } = cacheRecordPathsFromKey(pwd, cacheKey);
-        const content = await afs.readFile(cacheIndexFile, "utf-8");
+        content = await afs.readFile(cacheIndexFile, "utf-8");
+    } catch (error) {
+        if (isMissingFile(error)) return undefined;
+        throw new FcmError("CACHE_FAILED", `Cannot read the cache index ${cacheIndexFile}`, { cause: error });
+    }
+    try {
         return JSON.parse(content) as CacheData;
-    } catch {
-        return;
+    } catch (error) {
+        throw new FcmError(
+            "CACHE_FAILED",
+            `The cache index ${cacheIndexFile} is not JSON; flushCache() removes the cache`,
+            { cause: error },
+        );
     }
 };
 
@@ -74,7 +90,11 @@ const writeCacheReadme = async (
     let existing = "";
     try {
         existing = await afs.readFile(readmePath, "utf-8");
-    } catch {}
+    } catch (error) {
+        if (!isMissingFile(error)) {
+            throw new FcmError("CACHE_FAILED", `Cannot read ${readmePath}`, { cause: error });
+        }
+    }
 
     if (existing.includes(`\`${cacheKey}\``)) return;
 
@@ -116,14 +136,24 @@ export const saveCacheRecordToDisk = async (
     await afs.writeFile(cacheIndexFile, JSON.stringify(cacheData, null, 2));
 };
 
+/** Removes every cache record of the working directory. No working directory: nothing to do; a
+ *  folder or file that cannot be removed is a failure (CACHE_FAILED). */
 export const flushCache = async (workingDir: string): Promise<void> => {
+    let entries: import("node:fs").Dirent[];
     try {
-        const entries = await afs.readdir(workingDir, { withFileTypes: true });
+        entries = await afs.readdir(workingDir, { withFileTypes: true });
+    } catch (error) {
+        if (isMissingFile(error)) return;
+        throw new FcmError("CACHE_FAILED", `Cannot read the cache folder ${workingDir}`, { cause: error });
+    }
+    try {
         for (const entry of entries) {
             if (entry.isDirectory() && /^[a-f0-9]{64}$/i.test(entry.name)) {
                 await afs.rm(Path.join(workingDir, entry.name), { recursive: true, force: true });
             }
         }
         await afs.rm(Path.join(workingDir, "README.md"), { force: true });
-    } catch {}
+    } catch (error) {
+        throw new FcmError("CACHE_FAILED", `Cannot remove the cache in ${workingDir}`, { cause: error });
+    }
 };

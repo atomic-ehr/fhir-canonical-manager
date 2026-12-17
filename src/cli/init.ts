@@ -1,6 +1,7 @@
 import { exec } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import { DEFAULT_REGISTRY } from "../constants.js";
 import { CanonicalManager } from "../index.js";
 import { loadPackageJson, parseArgs, savePackageJson } from "./index.js";
 
@@ -28,7 +29,7 @@ export async function initCommand(args: string[]): Promise<void> {
     if (!packageJson.fcm) {
         packageJson.fcm = {
             packages: [],
-            registry: registry ? (registry.endsWith("/") ? registry : `${registry}/`) : "https://fs.get-ig.org/pkgs/",
+            registry: registry ? (registry.endsWith("/") ? registry : `${registry}/`) : DEFAULT_REGISTRY,
         };
     }
 
