@@ -147,6 +147,48 @@ describe("chainManagers: reference ids and order (review)", () => {
         expect(new Set(ids).size).toBe(2);
     });
 
+    test("an id of the chain that a manager uses itself is not given twice", async () => {
+        const C = "http://example.org/StructureDefinition/C";
+        const entryOf = (url: string, id: string) => ({
+            id,
+            resourceType: "StructureDefinition",
+            indexVersion: 1,
+            url,
+            version: "1.0.0",
+        });
+        const first = createResolver({
+            resolveEntry: async (u) => {
+                if (u === A) return entryOf(A, "x");
+                if (u === C) return entryOf(C, "chain-1/x");
+                throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${u}`);
+            },
+            read: async (ref) => {
+                if (ref.id === "x") return { ...sd(A, "1.0.0"), id: "x" };
+                if (ref.id === "chain-1/x") return { ...sd(C, "1.0.0"), id: "chain-1/x" };
+                throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${ref.id}`);
+            },
+            searchEntries: async () => [entryOf(A, "x"), entryOf(C, "chain-1/x")],
+        });
+        const second = createResolver({
+            resolveEntry: async (u) => {
+                if (u === B) return entryOf(B, "x");
+                throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${u}`);
+            },
+            read: async (ref) => {
+                if (ref.id === "x") return { ...sd(B, "1.0.0"), id: "x" };
+                throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${ref.id}`);
+            },
+            searchEntries: async () => [entryOf(B, "x")],
+        });
+        const chain = chainManagers(first, second);
+        await chain.init();
+        const entries = await chain.searchEntries({});
+        expect(new Set(entries.map((e) => e.id)).size).toBe(3);
+        expect((await chain.search({})).map((r) => r.url)).toEqual([A, C, B]);
+        const c = entries.find((e) => e.url === C);
+        expect(c && (await chain.read(c)).url).toBe(C);
+    });
+
     test("search parameters: in the order of the chain, not sorted again", async () => {
         const param = (code: string) => ({ resourceType: "SearchParameter", code, base: ["Patient"] }) as never;
         const withParams = (code: string): ReturnType<typeof createResolver> => {

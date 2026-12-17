@@ -41,11 +41,14 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
         }
         let id = ids.get(entry.id);
         if (id === undefined) {
-            const taken = owner.get(entry.id);
-            id =
-                taken === undefined || (taken.manager === manager && taken.id === entry.id)
-                    ? entry.id
-                    : `chain-${managers.indexOf(manager)}/${entry.id}`;
+            // The manager's own id when it is free; else an id of the chain that is free too —
+            // a manager may itself use an id that looks like one of ours (`chain-1/x`).
+            const layer = managers.indexOf(manager);
+            let candidate = entry.id;
+            for (let n = 0; owner.has(candidate); n++) {
+                candidate = n === 0 ? `chain-${layer}/${entry.id}` : `chain-${layer}-${n}/${entry.id}`;
+            }
+            id = candidate;
             owner.set(id, { manager, id: entry.id });
             ids.set(entry.id, id);
         }
