@@ -870,7 +870,10 @@ max 0) and `report()` says so (`kind: "xver-type-unmatched"`, the url, the type,
 
 `xverTargetTypesOf(manager)` looks a name up with `searchEntries` — only what is installed, a name not there
 starts no `resolveMissing` — and takes the `kind` of the resource it reads. The resolver keeps the answers until
-`flushCache()`; a name that is not there is asked again next time.
+`flushCache()`; a name that is not there is asked again next time. A definition, once built, is kept as it is until
+`flushCache()` — one built while a type was not there keeps that type left out (a type that is never there, as
+`CodeableReference` for R4, is not looked up again on every question). After installing or changing packages
+that `targetTypes` reads, call `flushCache()`.
 
 Options `url` (the address pattern, default `DEFAULT_XVER_URL`), `tableFile` (default
 `DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`) and `package` (named in the entries it gives) are

@@ -138,6 +138,10 @@ type ElementDef = Record<string, unknown>;
  * version without a table, a path not in the table, or one the table lists without types or
  * elements (no change across versions) is `NOT_FOUND`: the chain goes on, and a validator says
  * the extension is not known.
+ *
+ * A definition, once built, is kept as it is until `flushCache()`: one built while a type name
+ * was not known to `targetTypes` keeps that type left out. After installing or changing the
+ * packages `targetTypes` reads, call `flushCache()`.
  */
 export function createXverResolver(config: XverResolverConfig): CanonicalManager {
     if (!config.tables) throw new FcmError("INVALID_CONFIG", "createXverResolver needs tables");
