@@ -812,6 +812,53 @@ await manager.init();
 `chainManagers(a, b, …)` builds the same chain over managers you already have;
 `withMemoryResources(manager, resources)` is `chainManagers(createMemoryManager(resources), manager)`.
 
+### Cross-version extensions: `createXverResolver`
+
+An element of another FHIR version is carried as an extension with the address
+`http://hl7.org/fhir/<X.Y>/StructureDefinition/extension-<path>`
+(`http://hl7.org/fhir/5.0/StructureDefinition/extension-Patient.contact.relationship`). No package holds
+their definitions: the Java validator builds them from the path tables of the package
+`hl7.fhir.xver-extensions#0.1.0` (`other/xver-paths-<X.Y>.json`). `createXverResolver` does the same and
+is a resolver for `resolvers`: a url it answers is an ordinary StructureDefinition of an extension.
+
+```typescript
+import { CanonicalManager, createXverResolver, xverTargetTypesOf } from '@atomic-ehr/fhir-canonical-manager';
+
+let manager: ReturnType<typeof CanonicalManager>;
+const xver = createXverResolver({
+    // the folder of the tables — `other/` of the installed hl7.fhir.xver-extensions — or { "5.0": table, … }
+    tables: '/path/to/hl7.fhir.xver-extensions#0.1.0/package/other',
+    fhirVersion: '4.0.1',                           // the version of the definitions it builds
+    targetTypes: xverTargetTypesOf(() => manager),  // which names are types / resources in 4.0.1
+});
+manager = CanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', resolvers: [xver] });
+await manager.init();
+```
+
+What it builds, as the Java validator (XVerExtensionManagerOld) does:
+
+- `context` — the parent element (`Patient.contact` for `Patient.contact.relationship`);
+- an element with `types` — `value[x]` (min 1) with those types, `extension` max 0; reference targets
+  (`Reference(Patient,RelatedPerson)`, `Any` → `Resource`) that are resources of the target version;
+- an element with `elements` — a sub-extension slice per child the table knows (recursively), `value[x]` max 0;
+- `modifier: true` — `isModifier` on the root (it belongs in `modifierExtension`).
+
+A miss is `NOT_FOUND` and the chain goes on: a url not of that form, a version without a table
+(Java: BadVersion), a path not in the table (Unknown), a path listed without types or elements — not changed
+across versions (Invalid). A validator then reports the extension as unknown.
+
+Types. A `!` before a name in the tables means "existed in R4"; it is taken off (Java 7.0.10 keeps it, so it
+does not check such a type and does not recognise such children — a known difference). Names are renamed
+by the table `types` — `[{ from, to, fromVersion?, toVersion? }]`, default `DEFAULT_XVER_TYPES` (Java's
+`canonical`, `url` → `uri` for R3 / R2, `uuid` → `id` for R2, plus `SimpleQuantity` → `Quantity`); a table
+of your own replaces it whole, `[]` renames nothing. A type that is in neither the target version nor the
+table (`CodeableReference` for R4) is not guessed: it is left out of `value[x]` (no type left — `value[x]`
+max 0) and `report()` says so (`kind: "xver-type-unmatched"`, the url, the type, the reason).
+
+Options `url` (the address pattern, default `DEFAULT_XVER_URL`), `tableFile` (default
+`DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`) and `package` (named in the entries it gives) are
+optional. It reads only the tables it is given and goes to no network.
+
 ## CLI Reference
 
 The `fcm` command-line interface provides comprehensive FHIR resource management capabilities.

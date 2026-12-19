@@ -26,3 +26,16 @@ export { createReferenceManager, createReferenceManager as ReferenceManager } fr
 export type { CanonicalManager as TCanonicalManager } from "./types/core.js";
 // Re-export all public types
 export * from "./types/index.js";
+// Cross-version extensions built from the path tables of hl7.fhir.xver-extensions
+export {
+    createXverResolver,
+    DEFAULT_XVER_TABLE_FILE,
+    DEFAULT_XVER_TYPES,
+    DEFAULT_XVER_URL,
+    type XverPathEntry,
+    type XverPathTable,
+    type XverResolverConfig,
+    type XverTargetType,
+    type XverTypeMapping,
+    xverTargetTypesOf,
+} from "./xver.js";

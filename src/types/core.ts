@@ -93,7 +93,9 @@ export type ReportEntry =
     /** A file of a package that is not read as a resource: not JSON, or not readable. */
     | { kind: "skipped"; file: string; reason: string }
     /** resolveMissing could not look: the catalog or a download failed, or `maxInstalls` ran out. Not remembered as an absence. */
-    | { kind: "fetch-failed"; url: string; package?: { name: string; version: string }; reason: string };
+    | { kind: "fetch-failed"; url: string; package?: { name: string; version: string }; reason: string }
+    /** createXverResolver: a type of the source version is neither in the target version nor in the type table; it is left out of the definition of `url`. */
+    | { kind: "xver-type-unmatched"; url: string; type: string; reason: string };
 
 /** Diagnostics sink passed to patches as their second argument. */
 export type PatchReportSink = (entry: ReportEntry) => void;
