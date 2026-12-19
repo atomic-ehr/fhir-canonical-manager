@@ -838,14 +838,27 @@ await manager.init();
 What it builds, as the Java validator (XVerExtensionManagerOld) does:
 
 - `context` — the parent element (`Patient.contact` for `Patient.contact.relationship`);
-- an element with `types` — `value[x]` (min 1) with those types, `extension` max 0; reference targets
-  (`Reference(Patient,RelatedPerson)`, `Any` → `Resource`) that are resources of the target version;
+- an element with `types` — `value[x]` (min 1) with those types, one per code (`canonical`, `url` and `uri`
+  that become `uri` are one type), `extension` max 0; reference targets (`Reference(Patient,RelatedPerson)`,
+  `Any` → `Resource`, renamed by `types` too) that are resources of the target version. A target that is not
+  is left out and said in `report()` (`kind: "xver-target-unmatched"`, the url, the type, the target); when
+  none of the named targets is left (`ArtifactAssessment.citeAs[x]` of 5.0: `Reference(Citation)` for R4), the
+  type is left out too (`target: "*"`) — it never becomes a reference to anything;
 - an element with `elements` — a sub-extension slice per child the table knows (recursively), `value[x]` max 0;
+- an element with `ref` — the content of the element it names (`#ClaimResponse.item.adjudication`; in the 1.0
+  tables a name: beside the element, in its ancestors, else the one element of the resource of that name); an
+  element met again inside itself (`Composition.section.section`) has only its url fixed;
 - `modifier: true` — `isModifier` on the root (it belongs in `modifierExtension`).
+
+`%5Bx%5D` in the url is read as `[x]`, in any case.
 
 A miss is `NOT_FOUND` and the chain goes on: a url not of that form, a version without a table
 (Java: BadVersion), a path not in the table (Unknown), a path listed without types or elements — not changed
-across versions (Invalid). A validator then reports the extension as unknown.
+across versions (Invalid). A validator then reports the extension as unknown. The definitions are of
+`fhirVersion` and of `package`: a url it has, asked for in another version or package, is `NO_MATCH` (and
+`searchEntries` gives nothing), so the chain goes on to one that has it. What `read` / `resolve` give is a
+copy. A table that could not be read is read again on the next question; `flushCache()` reads the tables and
+builds the definitions again.
 
 Types. A `!` before a name in the tables means "existed in R4"; it is taken off (Java 7.0.10 keeps it, so it
 does not check such a type and does not recognise such children — a known difference). Names are renamed
@@ -854,6 +867,9 @@ by the table `types` — `[{ from, to, fromVersion?, toVersion? }]`, default `DE
 of your own replaces it whole, `[]` renames nothing. A type that is in neither the target version nor the
 table (`CodeableReference` for R4) is not guessed: it is left out of `value[x]` (no type left — `value[x]`
 max 0) and `report()` says so (`kind: "xver-type-unmatched"`, the url, the type, the reason).
+
+`xverTargetTypesOf(manager)` looks a name up with `searchEntries` — only what is installed, a name not there
+starts no `resolveMissing` — takes the `kind` of the resource it reads, and keeps its answers.
 
 Options `url` (the address pattern, default `DEFAULT_XVER_URL`), `tableFile` (default
 `DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`) and `package` (named in the entries it gives) are

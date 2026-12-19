@@ -5,6 +5,7 @@ import * as Path from "node:path";
 import {
     chainManagers,
     createMemoryManager,
+    createResolver,
     createXverResolver,
     DEFAULT_XVER_TYPES,
     FcmError,
@@ -155,7 +156,8 @@ describe("createXverResolver", () => {
         expect(entry).toMatchObject({ url, type: "Extension", package: { name: "hl7.fhir.xver-extensions" } });
         expect((await r.read(entry)).url).toBe(url);
         expect((await r.searchEntries({ url }))[0]?.url).toBe(url);
-        expect(isFcmError(await caught(r.resolveEntry(url, { package: "other" })), "NOT_FOUND")).toBe(true);
+        // A url it has, asked for in another package: NO_MATCH, as a manager says it.
+        expect(isFcmError(await caught(r.resolveEntry(url, { package: "other" })), "NO_MATCH")).toBe(true);
         expect(
             isFcmError(await caught(r.read({ id: "x", resourceType: "StructureDefinition" })), "INVALID_REFERENCE"),
         ).toBe(true);
@@ -250,9 +252,15 @@ describe("createXverResolver types", () => {
 
     test("a table entry gives a type a pair", async () => {
         const r = resolver({ types: [{ from: "CodeableReference", to: "Reference" }] });
+        // One type per code (an element may not list a code twice): the targets are put together.
         expect(type(await r.resolve(U("5.0", "Observation.focus")), "Extension.value[x]")).toEqual([
-            { code: "Reference", targetProfile: ["http://hl7.org/fhir/StructureDefinition/Resource"] },
-            { code: "Reference", targetProfile: ["http://hl7.org/fhir/StructureDefinition/Observation"] },
+            {
+                code: "Reference",
+                targetProfile: [
+                    "http://hl7.org/fhir/StructureDefinition/Resource",
+                    "http://hl7.org/fhir/StructureDefinition/Observation",
+                ],
+            },
         ]);
         expect(r.report()).toEqual([]);
     });
@@ -304,5 +312,226 @@ describe("createXverResolver in a chain", () => {
         const layered = withMemoryResources(chain, [own]);
         await layered.init();
         expect((await layered.resolve(U("3.0", "Patient.animal.breed"))).name).toBe("X");
+    });
+});
+
+describe("createXverResolver: review FHIR-83", () => {
+    test("a version or package it does not give is NO_MATCH, nothing taken from the next in the chain", async () => {
+        const r = resolver({ package: { name: "hl7.fhir.xver-extensions", version: "0.1.0" } });
+        const url = U("5.0", "Patient.contact.relationship");
+        expect(isFcmError(await caught(r.resolveEntry(url, { version: "5.0.0" })), "NO_MATCH")).toBe(true);
+        expect(isFcmError(await caught(r.resolveEntry(url, { package: "other" })), "NO_MATCH")).toBe(true);
+        expect((await r.resolveEntry(url, { version: "4.0.1" })).url).toBe(url);
+        expect(await r.searchEntries({ url, version: "5.0.0" })).toEqual([]);
+        expect(await r.searchEntries({ url, package: { name: "other", version: "1.0.0" } })).toEqual([]);
+        expect(await r.searchEntries({ url, package: { name: "hl7.fhir.xver-extensions", version: "9.9.9" } })).toEqual(
+            [],
+        );
+        expect(
+            (
+                await r.searchEntries({
+                    url,
+                    version: "4.0.1",
+                    package: { name: "hl7.fhir.xver-extensions", version: "0.1.0" },
+                })
+            ).length,
+        ).toBe(1);
+        // A definition of that url in 5.0.0 further down the chain answers a question for 5.0.0.
+        const other = createMemoryManager({
+            packages: [
+                {
+                    name: "other",
+                    version: "1.0.0",
+                    resources: [{ resourceType: "StructureDefinition", url, version: "5.0.0", name: "Other" }],
+                },
+            ],
+        });
+        const chain = chainManagers(r, other);
+        await chain.init();
+        expect((await chain.resolve(url, { version: "5.0.0" })).name).toBe("Other");
+        expect((await chain.resolve(url, { package: "other" })).name).toBe("Other");
+        expect((await chain.resolve(url)).name).toBe("Extension-5.0-Patient.contact.relationship");
+        const found = await chain.searchEntries({ url, version: "5.0.0" });
+        expect(found.map((e) => e.version)).toEqual(["5.0.0"]);
+    });
+
+    test("a reference target not in the target version is said in report(); none left — the type is left out", async () => {
+        const tables = {
+            "5.0": {
+                "ArtifactAssessment.citeAs[x]": { types: ["Reference(Citation)", "markdown"] },
+                "Observation.subject": { types: ["Reference(Patient,Citation|Organization)"] },
+                "Observation.basedOn": { types: ["Reference(Foo)"] },
+            },
+        };
+        const types = (n: string) => ({ ...R4, markdown: "type" as const })[n];
+        const r = resolver({ tables, targetTypes: types });
+        const cite = U("5.0", "ArtifactAssessment.citeAs");
+        // Not widened to a Reference to anything.
+        expect(type(await r.resolve(cite), "Extension.value[x]")).toEqual([{ code: "markdown" }]);
+        const subject = U("5.0", "Observation.subject");
+        expect(type(await r.resolve(subject), "Extension.value[x]")).toEqual([
+            {
+                code: "Reference",
+                targetProfile: [
+                    "http://hl7.org/fhir/StructureDefinition/Patient",
+                    "http://hl7.org/fhir/StructureDefinition/Organization",
+                ],
+            },
+        ]);
+        expect(r.report()).toEqual([
+            {
+                kind: "xver-target-unmatched",
+                url: cite,
+                type: "Reference",
+                target: "Citation",
+                reason: "target Citation of Reference in FHIR 5.0 is not a resource of FHIR 4.0 and has no entry in the type table",
+            },
+            {
+                kind: "xver-target-unmatched",
+                url: cite,
+                type: "Reference",
+                target: "*",
+                reason: "no target of Reference(Citation) in FHIR 5.0 is a resource of FHIR 4.0; Reference is left out",
+            },
+            {
+                kind: "xver-target-unmatched",
+                url: subject,
+                type: "Reference",
+                target: "Citation",
+                reason: "target Citation of Reference in FHIR 5.0 is not a resource of FHIR 4.0 and has no entry in the type table",
+            },
+        ]);
+        // The type table names targets too.
+        const renamed = resolver({ tables, targetTypes: types, types: [{ from: "Foo", to: "Observation" }] });
+        expect(type(await renamed.resolve(U("5.0", "Observation.basedOn")), "Extension.value[x]")).toEqual([
+            { code: "Reference", targetProfile: ["http://hl7.org/fhir/StructureDefinition/Observation"] },
+        ]);
+        expect(renamed.report()).toEqual([]);
+    });
+
+    test("canonical, url and uri that become one type are one type", async () => {
+        const r = resolver({
+            tables: { "5.0": { "Library.url": { types: ["uri", "url", "canonical(Library)"] } } },
+            fhirVersion: "3.0.2",
+        });
+        expect(type(await r.resolve(U("5.0", "Library.url")), "Extension.value[x]")).toEqual([{ code: "uri" }]);
+    });
+
+    test("a table that could not be read is read again; flushCache reads the tables and builds again", async () => {
+        const dir = await afs.mkdtemp(Path.join(os.tmpdir(), "fcm-xver-"));
+        try {
+            const file = Path.join(dir, "xver-paths-5.0.json");
+            await afs.writeFile(file, "{ not json");
+            const r = resolver({ tables: dir });
+            const url = U("5.0", "Patient.contact.name");
+            expect(isFcmError(await caught(r.resolve(url)), "READ_FAILED")).toBe(true);
+            await afs.writeFile(file, JSON.stringify({ "Patient.contact.name": { types: ["string"] } }));
+            expect(type(await r.resolve(url), "Extension.value[x]")).toEqual([{ code: "string" }]);
+            await afs.writeFile(file, JSON.stringify({ "Patient.contact.name": { types: ["code"] } }));
+            expect(type(await r.resolve(url), "Extension.value[x]")).toEqual([{ code: "string" }]);
+            await r.flushCache();
+            expect(type(await r.resolve(url), "Extension.value[x]")).toEqual([{ code: "code" }]);
+        } finally {
+            await afs.rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test("what is read is a copy: a change to it is not seen by the next caller", async () => {
+        const r = resolver();
+        const url = U("5.0", "Patient.contact.relationship");
+        const first = await r.resolve(url);
+        first.url = "changed";
+        elements(first).length = 0;
+        const entry = await r.resolveEntry(url);
+        const again = await r.read(entry);
+        expect(again.url).toBe(url);
+        expect(elements(again).length).toBeGreaterThan(0);
+        expect((await r.resolve(url)).url).toBe(url);
+    });
+
+    test("xverTargetTypesOf: kind of the resource read, installed only (no resolveMissing), answers kept", async () => {
+        const held: Record<string, Record<string, unknown>> = {
+            Patient: { kind: "resource" },
+            Ratio: { kind: "complex-type" },
+        };
+        let searched = 0;
+        const stub = createResolver({
+            resolveEntry: async () => {
+                throw new Error("resolveEntry may install a package (resolveMissing): not to be asked");
+            },
+            read: async (ref) => ({ resourceType: "StructureDefinition", id: ref.id, ...held[ref.id] }),
+            searchEntries: async (params) => {
+                searched++;
+                const name = (params.url ?? "").split("/").pop() as string;
+                if (!held[name]) return [];
+                // The entry says another kind: the resource is the answer.
+                return [
+                    {
+                        id: name,
+                        resourceType: "StructureDefinition",
+                        indexVersion: 1,
+                        url: params.url,
+                        kind: "logical",
+                    },
+                ];
+            },
+        });
+        const types = xverTargetTypesOf(stub);
+        expect(await types("Patient")).toBe("resource");
+        expect(await types("Ratio")).toBe("type");
+        expect(await types("Citation")).toBeUndefined();
+        expect(await types("Patient")).toBe("resource");
+        expect(await types("Citation")).toBeUndefined();
+        expect(searched).toBe(3);
+    });
+
+    test("ref: the content of the element it names — a path, or (1.0) a name beside or above", async () => {
+        const tables = {
+            "4.0": {
+                "ClaimResponse.item.adjudication": { elements: ["category", "amount"] },
+                "ClaimResponse.item.adjudication.category": { types: ["CodeableConcept"] },
+                "ClaimResponse.item.adjudication.amount": { types: ["Quantity"] },
+                "ClaimResponse.addItem.adjudication": { ref: "#ClaimResponse.item.adjudication" },
+                "Composition.section": { elements: ["title", "section"] },
+                "Composition.section.title": { types: ["string"] },
+                "Composition.section.section": { ref: "#Composition.section" },
+                "Patient.link": { ref: "#Patient.nosuch" },
+            },
+            "1.0": {
+                "Bundle.link": { elements: ["relation"] },
+                "Bundle.link.relation": { types: ["string"] },
+                "Bundle.entry.link": { ref: "#link" },
+                "Conformance.rest.resource.searchParam": { elements: ["name"] },
+                "Conformance.rest.resource.searchParam.name": { types: ["string"] },
+                "Conformance.rest.searchParam": { ref: "#searchParam" },
+            },
+        };
+        const r = resolver({ tables });
+        const add = await r.resolve(U("4.0", "ClaimResponse.addItem.adjudication"));
+        expect(add.context).toEqual([{ type: "element", expression: "ClaimResponse.addItem" }]);
+        expect(at(add, "Extension.extension:amount.value[x]")).toMatchObject({ type: [{ code: "Quantity" }] });
+        expect(at(add, "Extension.extension:category.value[x]")).toMatchObject({ type: [{ code: "CodeableConcept" }] });
+        const link = await r.resolve(U("1.0", "Bundle.entry.link"));
+        expect(at(link, "Extension.extension:relation.value[x]")).toMatchObject({ type: [{ code: "string" }] });
+        // A name of 1.0 not beside nor above: the one element of the resource of that name.
+        const sp = await r.resolve(U("1.0", "Conformance.rest.searchParam"));
+        expect(at(sp, "Extension.extension:name.value[x]")).toMatchObject({ type: [{ code: "string" }] });
+        // An element that holds itself: inside itself only the url is fixed.
+        for (const path of ["Composition.section", "Composition.section.section"]) {
+            const sd = await r.resolve(U("4.0", path));
+            expect(at(sd, "Extension.extension:title.value[x]")).toMatchObject({ type: [{ code: "string" }] });
+            expect(at(sd, "Extension.extension:section.url")).toMatchObject({ fixedUri: "section" });
+            expect(elements(sd).filter((e) => e.id.startsWith("Extension.extension:section.")).length).toBe(1);
+        }
+        const e = await caught(r.resolveEntry(U("4.0", "Patient.link")));
+        expect(isFcmError(e, "NOT_FOUND")).toBe(true);
+        expect((e as Error).message).toContain("refers to #Patient.nosuch");
+    });
+
+    test("%5Bx%5D in any case", async () => {
+        for (const enc of ["%5Bx%5D", "%5bx%5d", "%5Bx%5d"]) {
+            const sd = await resolver().resolve(U("5.0", `Patient.deceased${enc}`));
+            expect(at(sd, "Extension")).toMatchObject({ isModifier: true });
+        }
     });
 });

@@ -95,7 +95,9 @@ export type ReportEntry =
     /** resolveMissing could not look: the catalog or a download failed, or `maxInstalls` ran out. Not remembered as an absence. */
     | { kind: "fetch-failed"; url: string; package?: { name: string; version: string }; reason: string }
     /** createXverResolver: a type of the source version is neither in the target version nor in the type table; it is left out of the definition of `url`. */
-    | { kind: "xver-type-unmatched"; url: string; type: string; reason: string };
+    | { kind: "xver-type-unmatched"; url: string; type: string; reason: string }
+    /** createXverResolver: a reference target of `type` is not a resource of the target version (`target: "*"` — none of them is, and `type` is left out of the definition of `url`). */
+    | { kind: "xver-target-unmatched"; url: string; type: string; target: string; reason: string };
 
 /** Diagnostics sink passed to patches as their second argument. */
 export type PatchReportSink = (entry: ReportEntry) => void;

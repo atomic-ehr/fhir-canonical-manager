@@ -23,7 +23,12 @@ export interface XverPathEntry {
     types?: string[];
     /** Names of the child elements; `!` before a name: the element existed in R4 (taken off). */
     elements?: string[];
-    /** The content is a matter of context; only the url of the sub-extension is fixed. */
+    /**
+     * The element has the content of another one: `#<path>` (1.4 and later), or `#<name>` (1.0) —
+     * a sibling or an element of an ancestor by that name. The definition is built from it; an
+     * element that holds itself (`Composition.section.section` → `#Composition.section`) is built
+     * once, and inside itself only the url of the sub-extension is fixed.
+     */
     ref?: string;
     modifier?: boolean;
 }
@@ -97,26 +102,38 @@ const CORE = "http://hl7.org/fhir/StructureDefinition/";
 
 /**
  * `targetTypes` from a manager that holds the core package of the target version: a name is
- * a resource or a type when `http://hl7.org/fhir/StructureDefinition/<name>` is there (by its
- * `kind`) and is not a profile (`derivation: constraint`, e.g. `SimpleQuantity`). The manager may
- * be the one the resolver is a part of — pass a function then; it is asked only when a
- * definition is built.
+ * a resource or a type when `http://hl7.org/fhir/StructureDefinition/<name>` is there (by the
+ * `kind` of the resource read) and is not a profile (`derivation: constraint`, e.g.
+ * `SimpleQuantity`). It searches what is installed (`searchEntries`): a name that is not there
+ * starts no `resolveMissing`. An answer is kept; an error is not. The manager may be the one the
+ * resolver is a part of — pass a function then; it is asked only when a definition is built.
  */
 export function xverTargetTypesOf(
     manager: CanonicalManager | (() => CanonicalManager),
 ): (name: string) => Promise<XverTargetType> {
-    return async (name) => {
+    const known = new Map<string, Promise<XverTargetType>>();
+    const ask = async (name: string): Promise<XverTargetType> => {
         const m = typeof manager === "function" ? manager() : manager;
-        try {
-            const entry = await m.resolveEntry(`${CORE}${name}`);
-            if ((await m.read(entry)).derivation === "constraint") return undefined;
-            if (entry.kind === "resource") return "resource";
-            if (entry.kind === "primitive-type" || entry.kind === "complex-type") return "type";
-            return undefined;
-        } catch (e) {
-            if (isNotFound(e)) return undefined;
-            throw e;
+        const url = `${CORE}${name}`;
+        for (const entry of await m.searchEntries({ url })) {
+            const sd = await m.read(entry);
+            if (sd.derivation === "constraint") continue;
+            if (sd.kind === "resource") return "resource";
+            if (sd.kind === "primitive-type" || sd.kind === "complex-type") return "type";
         }
+        return undefined;
+    };
+    return (name) => {
+        let answer = known.get(name);
+        if (!answer) {
+            const asking = ask(name);
+            asking.catch(() => {
+                if (known.get(name) === asking) known.delete(name);
+            });
+            known.set(name, asking);
+            answer = asking;
+        }
+        return answer;
     };
 }
 
@@ -151,8 +168,13 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const tableOf = (version: string): Promise<XverPathTable | undefined> => {
         let table = tables.get(version);
         if (!table) {
-            table = loadTable(version);
-            tables.set(version, table);
+            const loading = loadTable(version);
+            // A table that could not be read is read again next time; a table is kept.
+            loading.catch(() => {
+                if (tables.get(version) === loading) tables.delete(version);
+            });
+            tables.set(version, loading);
+            table = loading;
         }
         return table;
     };
@@ -176,22 +198,73 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const notFound = (url: string, why: string): never => {
         throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${url} (${why})`);
     };
+    const noMatch = (url: string, why: string): never => {
+        throw new FcmError("NO_MATCH", `No matching resource found for ${url} (${why})`);
+    };
+
+    // A name of 1.0 (`ElementDefinition.name`, one per resource): beside the element and in its
+    // ancestors, nearest first; else the one element of the resource of that name that is not
+    // itself a ref. More than one, or none: undefined.
+    const byName = (
+        at: (p: string) => XverPathEntry | undefined,
+        paths: () => string[],
+        path: string,
+        name: string,
+    ): string | undefined => {
+        const parts = path.split(".");
+        for (let i = parts.length - 1; i >= 1; i--) {
+            const candidate = `${parts.slice(0, i).join(".")}.${name}`;
+            if (candidate !== path && at(candidate)) return candidate;
+        }
+        const resource = `${parts[0]}.`;
+        const named = paths().filter(
+            (p) => p.startsWith(resource) && p.endsWith(`.${name}`) && at(p) && at(p)?.ref === undefined,
+        );
+        return named.length === 1 ? named[0] : undefined;
+    };
+
+    // The element a `ref` names: a path, or (1.0) a name (byName). A ref to a ref is followed;
+    // a cycle or a miss is undefined.
+    const follow = (
+        at: (p: string) => XverPathEntry | undefined,
+        paths: () => string[],
+        path: string,
+        own: XverPathEntry,
+    ): { path: string; entry: XverPathEntry } | undefined => {
+        const seen = new Set<string>([path]);
+        let current = { path, entry: own };
+        while (current.entry.ref !== undefined) {
+            const name = current.entry.ref.replace(/^#/, "");
+            let next: string | undefined;
+            if (name.includes(".")) next = at(name) ? name : undefined;
+            else next = byName(at, paths, current.path, name);
+            if (next === undefined || seen.has(next)) return undefined;
+            seen.add(next);
+            current = { path: next, entry: at(next) as XverPathEntry };
+        }
+        return current;
+    };
 
     // The version, the path and its entry; a miss is NOT_FOUND (Java: BadVersion, Unknown, Invalid).
     const locate = async (url: string) => {
-        const m = pattern.exec(url.replace(/%5Bx%5D/g, "[x]"));
+        const m = pattern.exec(url.replace(/%5Bx%5D/gi, "[x]"));
         if (!m) return notFound(url, "not a cross-version extension");
         const version = m[1] as string;
         const path = m[2] as string;
         const table = await tableOf(version);
         if (!table) return notFound(url, `no path table for FHIR ${version}`);
         const at = (p: string) => (typeof table[p] === "object" ? (table[p] as XverPathEntry) : undefined);
-        const entry = at(path) ?? at(`${path}[x]`);
-        if (!entry) return notFound(url, `no element ${path} in FHIR ${version}`);
+        const own = at(path) ?? at(`${path}[x]`);
+        if (!own) return notFound(url, `no element ${path} in FHIR ${version}`);
+        const paths = () => Object.keys(table);
+        const content = own.ref === undefined ? { path, entry: own } : follow(at, paths, path, own);
+        if (!content) return notFound(url, `element ${path} refers to ${own.ref}, not in FHIR ${version}`);
+        const entry = content.entry;
         if (!entry.types && !entry.elements) {
             return notFound(url, `element ${path} has not changed across versions`);
         }
-        return { version, path, entry, at };
+        // `modifier` is of the element itself, the content may be of the one it refers to.
+        return { version, path, entry, contentPath: content.path, modifier: own.modifier === true, at, paths };
     };
 
     const entryOf = (url: string): IndexEntry => ({
@@ -215,6 +288,48 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             reason: `type ${type} of FHIR ${version} is not in FHIR ${target} and has no entry in the type table`,
         });
     };
+    const targetUnmatched = (url: string, type: string, targetName: string, why: string) => {
+        const key = `${url}\n${type}\n${targetName}`;
+        if (reported.has(key)) return;
+        reported.set(key, { kind: "xver-target-unmatched", url, type, target: targetName, reason: why });
+    };
+
+    // The targets of `source(A,B|C)`, renamed by the table; a target not a resource of the
+    // target version is left out and said in report(). `undefined`: every named target is left
+    // out, and so is the type — it is not widened to a reference to anything.
+    const targetsOf = async (url: string, version: string, source: string, name: string, open: number) => {
+        const profiles: string[] = [];
+        let named = 0;
+        for (const group of name.slice(open + 1, -1).split("|")) {
+            for (const t of group.split(",")) {
+                const r = t.trim();
+                if (!r) continue;
+                named++;
+                const to = r === "Any" ? "Resource" : rename(r, version);
+                if (r === "Any" || (await config.targetTypes(to)) === "resource") profiles.push(`${CORE}${to}`);
+                else {
+                    const why = `target ${r} of ${source} in FHIR ${version} is not a resource of FHIR ${target} and has no entry in the type table`;
+                    targetUnmatched(url, source, r, why);
+                }
+            }
+        }
+        if (named > 0 && profiles.length === 0) {
+            const why = `no target of ${name} in FHIR ${version} is a resource of FHIR ${target}; ${source} is left out`;
+            targetUnmatched(url, source, "*", why);
+            return undefined;
+        }
+        return profiles;
+    };
+
+    // One type per code (canonical and url both become uri): the targets are put together; a
+    // type without targets takes any.
+    const addType = (out: Record<string, unknown>[], type: Record<string, unknown>) => {
+        const same = out.find((t) => t.code === type.code);
+        if (!same) out.push(type);
+        else if (Array.isArray(same.targetProfile) && Array.isArray(type.targetProfile)) {
+            same.targetProfile = [...new Set([...same.targetProfile, ...type.targetProfile])];
+        } else if (same.targetProfile !== undefined) delete same.targetProfile;
+    };
 
     // The types of value[x]: `!` taken off, renamed by the table, left out when not in the target version.
     const typesOf = async (url: string, version: string, names: string[]) => {
@@ -230,17 +345,11 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             }
             const type: Record<string, unknown> = { code };
             if (open >= 0 && HAS_TARGETS.has(code)) {
-                const profiles: string[] = [];
-                for (const group of name.slice(open + 1, -1).split("|")) {
-                    for (const t of group.split(",")) {
-                        const r = t.trim();
-                        if (r === "Any") profiles.push(`${CORE}Resource`);
-                        else if ((await config.targetTypes(r)) === "resource") profiles.push(`${CORE}${r}`);
-                    }
-                }
+                const profiles = await targetsOf(url, version, source, name, open);
+                if (profiles === undefined) continue;
                 if (profiles.length > 0) type.targetProfile = profiles;
             }
-            out.push(type);
+            addType(out, type);
         }
         return out;
     };
@@ -260,24 +369,32 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     };
 
     const build = async (url: string): Promise<Resource> => {
-        const { version, path, entry, at } = await locate(url);
+        const { version, path, entry, contentPath, modifier, at, paths } = await locate(url);
         const elements: ElementDef[] = [];
-        if (entry.modifier === true) elements.push({ id: "Extension", path: "Extension", isModifier: true });
-        const contents = async (apath: string, name: string, own: XverPathEntry, id: string, p: string) => {
+        if (modifier) elements.push({ id: "Extension", path: "Extension", isModifier: true });
+        // The elements whose content is being built: one met again inside itself (through a
+        // ref) has only its url fixed, as the Java validator does.
+        const open = new Set<string>([contentPath]);
+        const contents = async (apath: string, name: string, child: XverPathEntry, id: string, p: string) => {
             const slice = name.replace("[x]", "");
             const sid = `${id}:${slice}`;
             elements.push({ id: sid, path: p, sliceName: slice });
+            const content = child.ref === undefined ? { path: apath, entry: child } : follow(at, paths, apath, child);
+            const own: XverPathEntry = content && !open.has(content.path) ? content.entry : {};
+            const entered = content !== undefined && own === content.entry;
+            if (entered) open.add(content.path);
             if (own.types) {
                 elements.push({ id: `${sid}.extension`, path: `${p}.extension`, max: "0" });
                 elements.push({ id: `${sid}.url`, path: `${p}.url`, fixedUri: slice });
                 elements.push(await valueElement(url, version, sid, p, own.types));
             } else if (own.elements) {
-                await children(apath, own.elements, `${sid}.extension`, `${p}.extension`);
+                await children((content as { path: string }).path, own.elements, `${sid}.extension`, `${p}.extension`);
                 elements.push({ id: `${sid}.url`, path: `${p}.url`, fixedUri: slice });
                 elements.push({ id: `${sid}.value[x]`, path: `${p}.value[x]`, max: "0" });
             } else {
                 elements.push({ id: `${sid}.url`, path: `${p}.url`, fixedUri: slice });
             }
+            if (entered) open.delete(content.path);
         };
         const children = async (apath: string, names: string[], id: string, p: string) => {
             for (const raw of names) {
@@ -291,7 +408,7 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             elements.push({ id: "Extension.url", path: "Extension.url", fixedUri: url });
             elements.push(await valueElement(url, version, "Extension", "Extension", entry.types));
         } else {
-            await children(path, entry.elements ?? [], "Extension.extension", "Extension.extension");
+            await children(contentPath, entry.elements ?? [], "Extension.extension", "Extension.extension");
             elements.push({ id: "Extension.url", path: "Extension.url", fixedUri: url });
             elements.push({ id: "Extension.value[x]", path: "Extension.value[x]", max: "0" });
         }
@@ -321,18 +438,29 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const definition = (url: string): Promise<Resource> => {
         let sd = built.get(url);
         if (!sd) {
-            sd = build(url);
+            const building = build(url);
             // A miss is asked again (the answer is cheap), a definition is kept.
-            sd.catch(() => built.delete(url));
-            built.set(url, sd);
+            building.catch(() => {
+                if (built.get(url) === building) built.delete(url);
+            });
+            built.set(url, building);
+            sd = building;
         }
         return sd;
     };
 
+    // The definitions are of `fhirVersion` and of `package` (none when not given): a question
+    // for another version or package is not this resolver's, and nothing is built for it.
     const resolver = createResolver({
         resolveEntry: async (url, options) => {
-            if (options?.package && options.package !== config.package?.name) {
-                return notFound(url, `not in package ${options.package}`);
+            // Located first (no definition is built for it): a url it does not have is NOT_FOUND;
+            // one it has, asked for in another package or version, is NO_MATCH, as a manager says.
+            await locate(url);
+            if (options?.package !== undefined && options.package !== config.package?.name) {
+                return noMatch(url, `not in package ${options.package}`);
+            }
+            if (options?.version !== undefined && options.version !== config.fhirVersion) {
+                return noMatch(url, `not of version ${options.version}`);
             }
             await definition(url);
             return entryOf(url);
@@ -341,12 +469,20 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             if (!reference.id.startsWith(ID_PREFIX)) {
                 throw new FcmError("INVALID_REFERENCE", `Unknown reference ${reference.id}`);
             }
-            return definition(reference.id.slice(ID_PREFIX.length));
+            // A copy: a caller that changes what it read does not change the next answer.
+            return structuredClone(await definition(reference.id.slice(ID_PREFIX.length)));
         },
         searchEntries: async (params) => {
             if (!params.url) return [];
             if (params.kind && params.kind !== "complex-type") return [];
             if (params.type && params.type !== "Extension") return [];
+            if (params.version !== undefined && params.version !== config.fhirVersion) return [];
+            if (
+                params.package &&
+                (params.package.name !== config.package?.name || params.package.version !== config.package?.version)
+            ) {
+                return [];
+            }
             try {
                 await definition(params.url);
             } catch (e) {
@@ -356,5 +492,13 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             return [entryOf(params.url)];
         },
     });
-    return { ...resolver, report: () => [...reported.values()] };
+    return {
+        ...resolver,
+        // The tables and the definitions are read and built again; what report() said stays.
+        flushCache: async () => {
+            tables.clear();
+            built.clear();
+        },
+        report: () => [...reported.values()],
+    };
 }
