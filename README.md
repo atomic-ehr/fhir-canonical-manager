@@ -869,7 +869,8 @@ table (`CodeableReference` for R4) is not guessed: it is left out of `value[x]` 
 max 0) and `report()` says so (`kind: "xver-type-unmatched"`, the url, the type, the reason).
 
 `xverTargetTypesOf(manager)` looks a name up with `searchEntries` — only what is installed, a name not there
-starts no `resolveMissing` — takes the `kind` of the resource it reads, and keeps its answers.
+starts no `resolveMissing` — and takes the `kind` of the resource it reads. The resolver keeps the answers until
+`flushCache()`; a name that is not there is asked again next time.
 
 Options `url` (the address pattern, default `DEFAULT_XVER_URL`), `tableFile` (default
 `DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`) and `package` (named in the entries it gives) are

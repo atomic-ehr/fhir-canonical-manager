@@ -105,14 +105,14 @@ const CORE = "http://hl7.org/fhir/StructureDefinition/";
  * a resource or a type when `http://hl7.org/fhir/StructureDefinition/<name>` is there (by the
  * `kind` of the resource read) and is not a profile (`derivation: constraint`, e.g.
  * `SimpleQuantity`). It searches what is installed (`searchEntries`): a name that is not there
- * starts no `resolveMissing`. An answer is kept; an error is not. The manager may be the one the
- * resolver is a part of — pass a function then; it is asked only when a definition is built.
+ * starts no `resolveMissing`. Nothing is kept here: the resolver keeps the answers (and forgets
+ * them on `flushCache`). The manager may be the one the resolver is a part of — pass a function
+ * then; it is asked only when a definition is built.
  */
 export function xverTargetTypesOf(
     manager: CanonicalManager | (() => CanonicalManager),
 ): (name: string) => Promise<XverTargetType> {
-    const known = new Map<string, Promise<XverTargetType>>();
-    const ask = async (name: string): Promise<XverTargetType> => {
+    return async (name: string): Promise<XverTargetType> => {
         const m = typeof manager === "function" ? manager() : manager;
         const url = `${CORE}${name}`;
         for (const entry of await m.searchEntries({ url })) {
@@ -122,18 +122,6 @@ export function xverTargetTypesOf(
             if (sd.kind === "primitive-type" || sd.kind === "complex-type") return "type";
         }
         return undefined;
-    };
-    return (name) => {
-        let answer = known.get(name);
-        if (!answer) {
-            const asking = ask(name);
-            asking.catch(() => {
-                if (known.get(name) === asking) known.delete(name);
-            });
-            known.set(name, asking);
-            answer = asking;
-        }
-        return answer;
     };
 }
 
@@ -164,6 +152,23 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const tables = new Map<string, Promise<XverPathTable | undefined>>();
     const built = new Map<string, Promise<Resource>>();
     const reported = new Map<string, ReportEntry>();
+    const kinds = new Map<string, Promise<XverTargetType>>();
+
+    // What a type name is (config.targetTypes): an answer is kept until flushCache; a miss
+    // (`undefined`) and an error are not — the name is asked again next time.
+    const targetTypes = (name: string): Promise<XverTargetType> => {
+        let answer = kinds.get(name);
+        if (!answer) {
+            const asking = Promise.resolve(config.targetTypes(name));
+            const forget = () => {
+                if (kinds.get(name) === asking) kinds.delete(name);
+            };
+            asking.then((kind) => kind === undefined && forget(), forget);
+            kinds.set(name, asking);
+            answer = asking;
+        }
+        return answer;
+    };
 
     const tableOf = (version: string): Promise<XverPathTable | undefined> => {
         let table = tables.get(version);
@@ -306,7 +311,7 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
                 if (!r) continue;
                 named++;
                 const to = r === "Any" ? "Resource" : rename(r, version);
-                if (r === "Any" || (await config.targetTypes(to)) === "resource") profiles.push(`${CORE}${to}`);
+                if (r === "Any" || (await targetTypes(to)) === "resource") profiles.push(`${CORE}${to}`);
                 else {
                     const why = `target ${r} of ${source} in FHIR ${version} is not a resource of FHIR ${target} and has no entry in the type table`;
                     targetUnmatched(url, source, r, why);
@@ -318,7 +323,8 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             targetUnmatched(url, source, "*", why);
             return undefined;
         }
-        return profiles;
+        // Two targets may become one (a rename): each is said once, as in addType.
+        return [...new Set(profiles)];
     };
 
     // One type per code (canonical and url both become uri): the targets are put together; a
@@ -339,7 +345,7 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             const open = name.indexOf("(");
             const source = open < 0 ? name : name.slice(0, open);
             const code = rename(source, version);
-            if ((await config.targetTypes(code)) === undefined) {
+            if ((await targetTypes(code)) === undefined) {
                 unmatched(url, source, version);
                 continue;
             }
@@ -494,9 +500,11 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     });
     return {
         ...resolver,
-        // The tables and the definitions are read and built again; what report() said stays.
+        // The tables, the type kinds and the definitions are read and built again; what
+        // report() said stays.
         flushCache: async () => {
             tables.clear();
+            kinds.clear();
             built.clear();
         },
         report: () => [...reported.values()],

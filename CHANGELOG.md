@@ -12,5 +12,6 @@
   left the type is left out, never widened to any resource. Types that become one code are one type. `ref`
   entries are built from the element they name. A url asked for in another version or package is `NO_MATCH`;
   `searchEntries` filters by version and package. `read` gives a copy; a table that failed is read again;
-  `flushCache()` drops tables and definitions. `%5Bx%5D` in any case. `xverTargetTypesOf` searches only what
-  is installed (no `resolveMissing`), takes `kind` from the resource and keeps its answers.
+  `flushCache()` drops tables, type kinds and definitions. `%5Bx%5D` in any case. `xverTargetTypesOf` searches
+  only what is installed (no `resolveMissing`) and takes `kind` from the resource; the resolver keeps its answers
+  until `flushCache()`, a miss is asked again. Two targets of one reference that become one are said once.

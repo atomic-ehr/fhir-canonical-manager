@@ -449,7 +449,7 @@ describe("createXverResolver: review FHIR-83", () => {
         expect((await r.resolve(url)).url).toBe(url);
     });
 
-    test("xverTargetTypesOf: kind of the resource read, installed only (no resolveMissing), answers kept", async () => {
+    test("xverTargetTypesOf: kind of the resource read, installed only (no resolveMissing), nothing kept", async () => {
         const held: Record<string, Record<string, unknown>> = {
             Patient: { kind: "resource" },
             Ratio: { kind: "complex-type" },
@@ -482,7 +482,61 @@ describe("createXverResolver: review FHIR-83", () => {
         expect(await types("Citation")).toBeUndefined();
         expect(await types("Patient")).toBe("resource");
         expect(await types("Citation")).toBeUndefined();
-        expect(searched).toBe(3);
+        // The resolver keeps the answers (and forgets them on flushCache), not this function.
+        expect(searched).toBe(5);
+    });
+
+    test("the resolver keeps a type kind until flushCache; a miss is not kept", async () => {
+        const flat = (resources: Record<string, unknown>[]) =>
+            createMemoryManager({ packages: [{ name: "hl7.fhir.r4.core", version: "4.0.1", resources }] });
+        let core = flat([]);
+        await core.init();
+        const xver = createXverResolver({
+            tables: { "5.0": { "Patient.test": { types: ["string"] } } },
+            fhirVersion: "4.0.1",
+            targetTypes: xverTargetTypesOf(() => core),
+        });
+        const url = U("5.0", "Patient.test");
+        expect(at(await xver.resolve(url), "Extension.value[x]")).toMatchObject({ max: "0" });
+        core = flat([
+            {
+                resourceType: "StructureDefinition",
+                url: "http://hl7.org/fhir/StructureDefinition/string",
+                name: "string",
+                kind: "primitive-type",
+                type: "string",
+            },
+        ]);
+        await core.init();
+        await xver.flushCache();
+        expect(type(await xver.resolve(url), "Extension.value[x]")).toEqual([{ code: "string" }]);
+
+        // An answer is asked once; a miss every time.
+        const asked: string[] = [];
+        const counting = createXverResolver({
+            tables: { "5.0": { "Patient.a": { types: ["string", "Foo"] }, "Patient.b": { types: ["string", "Foo"] } } },
+            fhirVersion: "4.0.1",
+            targetTypes: (n) => {
+                asked.push(n);
+                return n === "string" ? "type" : undefined;
+            },
+        });
+        await counting.resolve(U("5.0", "Patient.a"));
+        await counting.resolve(U("5.0", "Patient.b"));
+        expect(asked).toEqual(["string", "Foo", "Foo"]);
+        await counting.flushCache();
+        await counting.resolve(U("5.0", "Patient.a"));
+        expect(asked).toEqual(["string", "Foo", "Foo", "string", "Foo"]);
+    });
+
+    test("two targets of one Reference that become the same (a rename) are said once", async () => {
+        const r = resolver({
+            tables: { "5.0": { "Observation.subject": { types: ["Reference(Patient,OldPatient)"] } } },
+            types: [{ from: "OldPatient", to: "Patient" }],
+        });
+        expect(type(await r.resolve(U("5.0", "Observation.subject")), "Extension.value[x]")).toEqual([
+            { code: "Reference", targetProfile: ["http://hl7.org/fhir/StructureDefinition/Patient"] },
+        ]);
     });
 
     test("ref: the content of the element it names — a path, or (1.0) a name beside or above", async () => {
