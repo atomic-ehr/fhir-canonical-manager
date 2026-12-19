@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.37
 
 - `createXverResolver` (FHIR-83): a resolver for `Config.resolvers` that builds the StructureDefinition of a
   cross-version extension (`http://hl7.org/fhir/<X.Y>/StructureDefinition/extension-<path>`) from the path
