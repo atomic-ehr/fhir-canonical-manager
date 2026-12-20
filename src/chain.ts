@@ -27,6 +27,13 @@ const notSupported = (what: string): never => {
  */
 export function chainManagers(...managers: CanonicalManager[]): CanonicalManager {
     if (managers.length === 0) throw new FcmError("INVALID_CONFIG", "chainManagers needs at least one manager");
+    // Said here, not at the first question: a manager written by hand before `revision()`
+    // would make the revision of the whole chain not a number.
+    managers.forEach((manager, layer) => {
+        if (typeof manager.revision !== "function") {
+            throw new FcmError("INVALID_CONFIG", `chainManagers: manager ${layer} has no revision()`);
+        }
+    });
     // The reference ids this chain hands out, and where each one goes back to. Two managers
     // may use the same id for different resources: the second one gets an id of the chain
     // (`chain-<layer>/<id>`), and a read is given the manager's own id again. An id handed out
@@ -57,6 +64,9 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
     const ownAll = (manager: CanonicalManager, entries: IndexEntry[]): IndexEntry[] =>
         entries.map((e) => own(manager, e));
     let initialized = false;
+    // The chain's own part of the revision: the ids it hands out are forgotten on destroy and
+    // flushCache, so an entry answered after them may carry another id.
+    let forgotten = 0;
     const ensureInitialized = () => {
         if (!initialized) throw new FcmError("NOT_INITIALIZED", "CanonicalManager not initialized. Call init() first.");
     };
@@ -122,16 +132,20 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
         },
         destroy: async () => {
             initialized = false;
+            forgotten += 1;
             owner.clear();
             idOf.clear();
             for (const manager of managers) await manager.destroy();
         },
         flushCache: async () => {
             initialized = false;
+            forgotten += 1;
             owner.clear();
             idOf.clear();
             for (const manager of managers) await manager.flushCache();
         },
+        // Every part only grows, so the sum grows whenever one of them does.
+        revision: () => managers.reduce((sum, manager) => sum + manager.revision(), forgotten),
         packages: () => each((m) => m.packages()),
         addPackages: (...names) => firstThatDoes("addPackages", (m) => m.addPackages(...names)),
         addTgzPackage: (config) => firstThatDoes("addTgzPackage", (m) => m.addTgzPackage(config)),
@@ -168,6 +182,11 @@ export interface ResolverFunctions {
     read: CanonicalManager["read"];
     /** What it has, for searches; none when not given. */
     searchEntries?: CanonicalManager["searchEntries"];
+    /**
+     * A number that grows when its answers may have changed (`CanonicalManager.revision`).
+     * Not given: its answers never change.
+     */
+    revision?: CanonicalManager["revision"];
 }
 
 /**
@@ -180,6 +199,7 @@ export function createResolver(functions: ResolverFunctions): CanonicalManager {
         init: async () => ({}),
         destroy: async () => {},
         flushCache: async () => {},
+        revision: functions.revision ?? (() => 0),
         packages: async () => [],
         addPackages: async () => notSupported("addPackages"),
         addTgzPackage: async () => notSupported("addTgzPackage"),

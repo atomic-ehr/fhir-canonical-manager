@@ -347,6 +347,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     const cache = createCacheRecord();
     let initialized = false;
+    // Grows each time the index is built or dropped — every change of what is answered goes
+    // through one of the two (CanonicalManager.revision).
+    let revision = 0;
     const searchParamsCache = new Map<string, SearchParameter[]>();
 
     // Composed patch + de-duped diagnostics sink, built once and used at all three phases.
@@ -553,6 +556,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         applyIndexEntryPatches(cache, effectivePatches.indexEntry, reportSink);
 
         initialized = true;
+        revision += 1;
         return packageRefToPackageMeta();
     };
 
@@ -564,6 +568,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         // The report explains the index being torn down.
         reportEntries.length = 0;
         initialized = false;
+        revision += 1;
     };
 
     const getPackages = async (): Promise<PackageId[]> => {
@@ -1021,6 +1026,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         addTgzPackage,
         addLocalPackage,
         flushCache,
+        revision: () => revision,
         resolveEntry,
         resolve,
         read,

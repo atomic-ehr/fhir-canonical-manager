@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `revision(): number` on every manager (FHIR-112): a number that grows each time what the manager answers
+  may have changed — the index built (`init`, a package added, a package fetched by `resolveMissing`) or
+  dropped (`destroy`, `flushCache`). It never goes back and a question changes nothing. For who keeps what is
+  computed from an answer: keep it under the revision read before the question. A manager in memory is `0`;
+  `createResolver` takes an optional `revision` (default `0`); `createXverResolver` grows on `flushCache`; a
+  chain grows when any of its managers does and when it forgets its reference ids.
+- **Breaking for a manager written by hand**: `CanonicalManager` has one more method, and `chainManagers`
+  refuses a manager without it (`INVALID_CONFIG`, naming its place in the chain). Managers made by this
+  package (`CanonicalManager`, `createMemoryManager`, `createResolver`, `createXverResolver`) have it.
+
 ## 0.0.37
 
 - `createXverResolver` (FHIR-83): a resolver for `Config.resolvers` that builds the StructureDefinition of a

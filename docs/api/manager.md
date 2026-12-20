@@ -62,6 +62,17 @@ Cleans up resources and saves cache.
 await manager.destroy();
 ```
 
+### `revision(): number`
+
+A number that grows each time what the manager answers may have changed: the index built (`init`, a
+package added, a package fetched by `resolveMissing`) or dropped (`destroy`, `flushCache`). It never goes
+back and a question changes nothing. Keep what is computed from an answer under the revision read before
+the question (README, `revision()`).
+
+```typescript
+const asked = manager.revision();
+```
+
 ### `packages(): Promise<PackageId[]>`
 
 Returns list of installed FHIR packages.

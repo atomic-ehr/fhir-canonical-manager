@@ -171,6 +171,26 @@ describe("resolveMissing", () => {
         expect(s.requests).toHaveLength(2);
     });
 
+    test("a package fetched is a new revision; a question it does not answer changes nothing kept", async () => {
+        const s = server(twoVersions());
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        const before = m.revision();
+        await m.resolveEntry(PROFILE);
+        const fetchedAt = m.revision();
+        expect(fetchedAt).toBeGreaterThan(before);
+        // Answered from the index now: the same revision.
+        await m.resolveEntry(PROFILE);
+        expect(m.revision()).toBe(fetchedAt);
+        // The catalog has nothing for this one: nothing is installed, nothing changes.
+        await expect(m.resolveEntry(`${PROFILE}-absent`)).rejects.toThrow("Cannot resolve canonical URL");
+        expect(m.revision()).toBe(fetchedAt);
+    });
+
     test("a download that fails: the next version is tried", async () => {
         const served = twoVersions();
         delete served.files["https://cdn.test/f-2.0.0.tgz"];

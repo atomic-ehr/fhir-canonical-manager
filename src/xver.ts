@@ -155,6 +155,8 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const target = majMin(config.fhirVersion);
     const tables = new Map<string, Promise<XverPathTable | undefined>>();
     const built = new Map<string, Promise<Resource>>();
+    // How many times flushCache dropped what was built (CanonicalManager.revision).
+    let flushed = 0;
     const reported = new Map<string, ReportEntry>();
     const kinds = new Map<string, Promise<XverTargetType>>();
 
@@ -510,7 +512,10 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
             tables.clear();
             kinds.clear();
             built.clear();
+            flushed += 1;
         },
+        // A definition built again may be another one: the tables or the types were read anew.
+        revision: () => flushed,
         report: () => [...reported.values()],
     };
 }

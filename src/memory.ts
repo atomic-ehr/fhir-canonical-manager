@@ -182,6 +182,8 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
         addTgzPackage: notSupported("addTgzPackage"),
         addLocalPackage: notSupported("addLocalPackage"),
         flushCache: async () => {},
+        // What is held in memory is given once and never changes.
+        revision: () => 0,
         resolveEntry,
         resolve: async (url, options) => read(await resolveEntry(url, options)),
         read,

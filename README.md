@@ -704,6 +704,33 @@ Cleans up resources and clears cache from memory (disk cache persists).
 await manager.destroy();
 ```
 
+### `revision(): number`
+
+A number that grows each time what the manager answers may have changed: its index built (`init`, a
+package added by `addPackages` / `addTgzPackage` / `addLocalPackage`, a package fetched by
+`resolveMissing`) or dropped (`destroy`, `flushCache`). It never goes back, a question changes nothing,
+and two managers count apart. It is not a count of packages — only "the same" or "not the same" means
+anything.
+
+It is for who keeps what is computed from an answer (a translated schema, a compiled profile): keep it
+under the revision, and it is never given for a manager that has changed since.
+
+```typescript
+const asked = manager.revision();
+const entry = await manager.resolveEntry(url);
+const schema = translate(await manager.read(entry));
+// The same number after the last await: the answer is of that revision and may be kept under it.
+if (manager.revision() === asked) kept.set(`${asked}|${url}`, schema);
+```
+
+Read it before the question, not after: a question may itself fetch a package (`resolveMissing`).
+
+A manager in memory never changes (`0`). A resolver made by `createResolver` is `0` unless it is given
+its own `revision`; `createXverResolver` grows on `flushCache`. A chain (`resources`, `resolvers`,
+`chainManagers`) grows when any of its managers does, and when the chain itself forgets the reference
+ids it handed out (`destroy`, `flushCache`). `chainManagers` refuses a manager without `revision()`
+(`INVALID_CONFIG`).
+
 ### A manager in memory: `createMemoryManager(config)`
 
 The same interface over resources you already hold — for tests, and for callers that need
@@ -782,7 +809,8 @@ goes to the installed packages.
 
 A resolver of your own is any `CanonicalManager`; `createResolver` makes one from two
 functions — where a url is, and the resource behind it (plus, if you want it searched,
-`searchEntries`):
+`searchEntries`; and, if its answers change, `revision` — a number that grows when they do,
+see `revision()`):
 
 ```typescript
 import { CanonicalManager, createResolver, FcmError } from '@atomic-ehr/fhir-canonical-manager';

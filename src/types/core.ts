@@ -238,6 +238,14 @@ export interface CanonicalManager {
     addTgzPackage(config: TgzPackageConfig): Promise<PackageId>;
     addLocalPackage(config: LocalPackageConfig): Promise<PackageId>;
     flushCache(): Promise<void>;
+    /**
+     * A number that grows each time what the manager answers may have changed: its index
+     * built (`init`, a package added, a package fetched by `resolveMissing`) or dropped
+     * (`destroy`, `flushCache`). It never goes back, and asking changes nothing. Who keeps
+     * what is computed from an answer keeps it under this number: read before the question
+     * and the same after the answer, the answer is of that revision.
+     */
+    revision(): number;
     resolveEntry(
         canonicalUrl: string,
         options?: {

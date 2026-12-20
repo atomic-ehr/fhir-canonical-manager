@@ -153,6 +153,7 @@ Main manager interface.
 interface CanonicalManager {
   init(): Promise<void>;
   destroy(): Promise<void>;
+  revision(): number;
   packages(): Promise<PackageId[]>;
   
   resolveEntry(
