@@ -191,6 +191,30 @@ describe("resolveMissing", () => {
         expect(m.revision()).toBe(fetchedAt);
     });
 
+    test("a package fetched and taken back is not the index in place: fetched again for a url it has, it answers", async () => {
+        const OTHER = `${PROFILE}-other`;
+        const entry = {
+            name: "example.fetched",
+            version: "1.0.0",
+            fhirVersion: "4.0.1",
+            url: "https://cdn.test/f-1.0.0.tgz",
+        };
+        const s = server({
+            catalog: { [OTHER]: [entry], [PROFILE]: [entry] },
+            files: { "https://cdn.test/f-1.0.0.tgz": packageTgz("example.fetched", "1.0.0", PROFILE) },
+        });
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        // The catalog names a package that does not have the url: installed, asked, taken back.
+        await expect(m.resolveEntry(OTHER)).rejects.toThrow("Cannot resolve canonical URL");
+        expect(await m.packages()).toEqual([]);
+        expect((await m.resolveEntry(PROFILE)).package).toEqual({ name: "example.fetched", version: "1.0.0" });
+    });
+
     test("a download that fails: the next version is tried", async () => {
         const served = twoVersions();
         delete served.files["https://cdn.test/f-2.0.0.tgz"];

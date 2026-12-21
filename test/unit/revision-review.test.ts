@@ -413,8 +413,9 @@ describe("review of revision(): a change that fails changes nothing", () => {
         const at = await archive("same.tgz", "whole.same", A);
         await m.addTgzPackage({ archivePath: at });
         const first = m.revision();
-        // The same bytes again: the same set — its record is loaded, nothing is installed.
+        // The same bytes again: the same set — the index in place is the index over it.
         await m.addTgzPackage({ archivePath: at });
+        expect(m.revision()).toBe(first);
         expect(((await m.resolve(A)) as { url?: string }).url).toBe(A);
 
         await archive("same.tgz", "whole.same", Z);
@@ -480,5 +481,141 @@ describe("review of revision(): a change that fails changes nothing", () => {
         const asked = m.resolveEntry(A);
         await Promise.all([dropping, building]);
         expect((await asked).url).toBe(A);
+    });
+
+    // Review of 9eb2b7d: what is installed under a cache key is the bytes the key names.
+    const E = "http://example.org/fhir/StructureDefinition/ReviewE";
+    const titled = async (file: string, title: string, bad = false): Promise<string> => {
+        const at = path.join(tmpRoot, file);
+        await fs.mkdir(path.dirname(at), { recursive: true });
+        await fs.writeFile(
+            at,
+            gzipSync(
+                tarOf({
+                    "package/package.json": JSON.stringify({
+                        name: "whole.titled",
+                        version: "1.0.0",
+                        ...(bad ? { bad: true } : {}),
+                    }),
+                    "package/.index.json": JSON.stringify({
+                        "index-version": 1,
+                        files: [
+                            {
+                                filename: "StructureDefinition-ReviewA.json",
+                                resourceType: "StructureDefinition",
+                                id: "ReviewA",
+                                url: A,
+                                version: "1.0.0",
+                            },
+                        ],
+                    }),
+                    "package/StructureDefinition-ReviewA.json": JSON.stringify({ ...sd(A), title }),
+                }),
+            ),
+        );
+        return at;
+    };
+    // The same for the same input: it refuses a manifest that says `bad`.
+    const refusingBad = {
+        packageJson: [
+            (_pkg: unknown, json: Record<string, unknown>) => {
+                if (json.bad) throw new Error("bad");
+                return undefined;
+            },
+        ],
+    };
+    const titleOf = async (m: ReturnType<typeof CanonicalManager>) =>
+        ((await m.resolve(A)) as { title?: string }).title;
+
+    test("an archive replaced by one that is refused, then a package added again: nothing is installed over the index in place", async () => {
+        const m = CanonicalManager({ packages: [], workingDir: dir(), dropCache: true, patches: refusingBad });
+        await m.init();
+        const at = await titled("refused/a.tgz", "OLD");
+        await m.addTgzPackage({ archivePath: at });
+        const local = await folder("whole.b", Z);
+        await m.addLocalPackage({ name: "whole.b", version: "1.0.0", path: local });
+        const before = m.revision();
+
+        await titled("refused/a.tgz", "NEW", true);
+        expect(await caught(m.addTgzPackage({ archivePath: at }))).toBeInstanceOf(Error);
+        // The same folder again: the same list, the same bytes — the index in place is the
+        // index over them, and nothing is built.
+        await m.addLocalPackage({ name: "whole.b", version: "1.0.0", path: local });
+        expect(m.revision()).toBe(before);
+        expect(await titleOf(m)).toBe("OLD");
+    });
+
+    test("an archive replaced and not added again: what is built next installs the bytes that were added", async () => {
+        const wd = dir();
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        const at = await titled("replaced/a.tgz", "OLD");
+        const old = await fs.readFile(at);
+        await m.addTgzPackage({ archivePath: at });
+        await titled("replaced/a.tgz", "NEW");
+        const local = await folder("whole.c", Z);
+        await m.addLocalPackage({ name: "whole.c", version: "1.0.0", path: local });
+        expect(await titleOf(m)).toBe("OLD");
+
+        // Another manager over the same working directory and the first bytes: the record
+        // kept under their key is the index over them.
+        await fs.writeFile(at, old);
+        const again = CanonicalManager({ packages: [], workingDir: wd });
+        await again.init();
+        await again.addTgzPackage({ archivePath: at });
+        await again.addLocalPackage({ name: "whole.c", version: "1.0.0", path: local });
+        expect(await titleOf(again)).toBe("OLD");
+    });
+
+    test("a path to an archive in the list of packages is an archive added: named by its manifest, its bytes in the cache key", async () => {
+        const wd = dir();
+        const at = await titled("listed/a.tgz", "OLD");
+        const m = CanonicalManager({ packages: [at], workingDir: wd });
+        expect(Object.values(await m.init())).toEqual([{ name: "whole.titled", version: "1.0.0" }]);
+        expect(await titleOf(m)).toBe("OLD");
+
+        await titled("listed/a.tgz", "NEW");
+        const again = CanonicalManager({ packages: [at], workingDir: wd });
+        await again.init();
+        expect(await titleOf(again)).toBe("NEW");
+        // The first manager is over the bytes it was built on.
+        expect(await titleOf(m)).toBe("OLD");
+    });
+
+    test("an init that fails over an archive in the list forgets the archive: replaced and built again, it is the new one", async () => {
+        const at = await titled("init/a.tgz", "NEW", true);
+        const m = CanonicalManager({ packages: [at], workingDir: dir(), patches: refusingBad });
+        expect(await caught(m.init())).toBeInstanceOf(Error);
+        expect(m.revision()).toBe(0);
+        await titled("init/a.tgz", "OLD");
+        await m.init();
+        expect(await titleOf(m)).toBe("OLD");
+    });
+
+    test("the copy kept of an archive is changed or gone: taken again from the path while that is the same bytes, else the archive has to be added again", async () => {
+        const wd = dir();
+        const keptDir = path.join(wd, "archives");
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        const at = await titled("kept/a.tgz", "OLD");
+        await m.addTgzPackage({ archivePath: at });
+
+        // The copy was written over: the file at the path is still the bytes added.
+        for (const file of await fs.readdir(keptDir)) await fs.writeFile(path.join(keptDir, file), "not the archive");
+        await m.addLocalPackage({ name: "whole.d", version: "1.0.0", path: await folder("whole.d", Z) });
+        expect(await titleOf(m)).toBe("OLD");
+
+        // The copy is gone and the path holds other bytes: nothing says what was added.
+        await fs.rm(keptDir, { recursive: true, force: true });
+        await titled("kept/a.tgz", "NEW");
+        const before = m.revision();
+        const failure = await caught(
+            m.addLocalPackage({ name: "whole.e", version: "1.0.0", path: await folder("whole.e", E) }),
+        );
+        expect(isFcmError(failure, "INSTALL_FAILED")).toBe(true);
+        expect((failure as Error).message).toContain("add the archive again");
+        expect(m.revision()).toBe(before);
+        expect(await titleOf(m)).toBe("OLD");
+        expect(isFcmError(await caught(m.resolveEntry(E)), "NOT_FOUND")).toBe(true);
     });
 });

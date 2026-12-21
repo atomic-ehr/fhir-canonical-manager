@@ -69,7 +69,9 @@ package added, a package fetched by `resolveMissing`) or dropped (`destroy`, `fl
 back and a question changes nothing. Keep what is computed from an answer under the revision read before
 the question (README, `revision()`). Answers are copies; a change (`init`, `destroy`, `flushCache`, a
 package added or fetched) is one at a time and a question asked meanwhile waits for it; a package that
-fails to be added changes nothing — the index in place and its revision stay.
+fails to be added changes nothing — the index in place and its revision stay. An archive is installed from
+the copy of its bytes kept when it was added (`<workingDir>/archives/`), never from the path again; the
+same list and the same bytes as the index in place build nothing.
 
 ```typescript
 const asked = manager.revision();

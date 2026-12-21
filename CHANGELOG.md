@@ -25,7 +25,13 @@
     of a folder whose `package.json` broke).
   - `addTgzPackage` reads the name and version from the archive (`package/package.json`) instead of
     installing it to find out; an archive without them is `INSTALL_FAILED`. The bytes of an archive are
-    part of the cache key: one replaced under the same path is indexed again.
+    part of the cache key: one replaced under the same path and added again is indexed again.
+  - The bytes of an archive added are kept in `<workingDir>/archives/<sha256>.tgz`, and a build installs that
+    copy: before, every build installed from the path, so an archive replaced there (and refused, or not
+    added again) reached the files of the index in place under the old cache key — answers changed with
+    the same revision. A path to an archive in `packages` is treated the same way.
+  - A change whose list of packages and bytes are those of the index in place builds nothing (the same
+    folder or archive added twice): nothing is installed over the files that index reads.
   - `dropCache: true` removes the records on disk when a manager is built from nothing; under an index in
     place it only keeps the record of the new list from being loaded.
   - The ids `init()` and `addPackages()` answer are copies, in memory too.

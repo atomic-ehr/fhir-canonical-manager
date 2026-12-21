@@ -2,7 +2,7 @@
  * Main CanonicalManager implementation
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -197,7 +197,7 @@ const packageJsonOfTgz = (bytes: Uint8Array): Record<string, unknown> | undefine
 // The package an archive is, and what its bytes are: read from the archive itself. Nothing is
 // installed to learn it — an install into the folder of the index in place would change the
 // files that index stands on.
-const packageOfTgz = async (archivePath: string): Promise<{ id: PackageId; hash: string }> => {
+const packageOfTgz = async (archivePath: string): Promise<{ id: PackageId; hash: string; bytes: Uint8Array }> => {
     let bytes: Uint8Array;
     try {
         bytes = await afs.readFile(archivePath);
@@ -215,7 +215,29 @@ const packageOfTgz = async (archivePath: string): Promise<{ id: PackageId; hash:
     return {
         id: { name: pkg.name, version: pkg.version },
         hash: createHash("sha256").update(bytes).digest("hex"),
+        bytes,
     };
+};
+
+const ARCHIVES_DIR = "archives";
+
+// The bytes of an archive that was added, kept under their digest. A build installs this copy
+// and never the file at the path: that file may be replaced after it was added, and what is
+// installed under a cache key must be the bytes the key names.
+const keepArchive = async (workingDir: string, bytes: Uint8Array, hash: string): Promise<string> => {
+    const dir = Path.resolve(workingDir, ARCHIVES_DIR);
+    const kept = Path.join(dir, `${hash}.tgz`);
+    await ensureDir(dir);
+    const existing = await afs.readFile(kept).catch((error: unknown) => {
+        if (isMissingFile(error)) return undefined;
+        throw new FcmError("IO_FAILED", `Cannot read ${kept}`, { cause: error });
+    });
+    if (existing && createHash("sha256").update(existing).digest("hex") === hash) return kept;
+    // Whole or not at all: a temp file beside it, then renamed.
+    const temp = `${kept}.${process.pid}.${randomUUID()}.tmp`;
+    await afs.writeFile(temp, bytes);
+    await afs.rename(temp, kept);
+    return kept;
 };
 
 /** Compose `config.patches` (and the deprecated `preprocessPackage`, last) into one effective patch. */
@@ -287,15 +309,20 @@ const createLocalCacheKeyPart = async (config: LocalPackageConfig & { path: stri
     });
 };
 
+// An index that was built, what was said while it was built, and the cache key it is under.
+type Built = { record: ExtendedCache; said: ReportEntry[]; key: string };
+const IN_PLACE = Symbol("the index in place");
+
 export const createCanonicalManager = (config: Config): CanonicalManager => {
     const workingDir = config.workingDir;
     const packageSpecs = [...(config.packages ?? [])].map(normalizePackageSpec);
     const localPackages = new Map<string, LocalPackageEntry>();
     const pathPackageMeta = new Map<string, PackageId>();
-    // The archives added (addTgzPackage, resolveMissing), by path: the hash of their bytes. It
-    // is part of the cache key — an archive replaced under the same path is another package
-    // set, built in a folder of its own.
-    const archiveHashes = new Map<string, string>();
+    // The archives added (addTgzPackage, resolveMissing), by path: the hash of their bytes and
+    // where those bytes are kept. The hash is part of the cache key — an archive replaced under
+    // the same path and added again is another package set, built in a folder of its own. One
+    // replaced and not added again changes nothing: the copy kept is what is installed.
+    const archives = new Map<string, { hash: string; kept: string }>();
     const packageManager = config.packageManager ?? detectPackageManager();
     if (!packageManager) {
         throw new FcmError(
@@ -305,7 +332,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     }
     const getCacheKeyPackages = () => {
         const localParts = Array.from(localPackages.values()).map((entry) => entry.cacheKeyPart);
-        const archiveParts = Array.from(archiveHashes, ([path, hash]) => JSON.stringify({ type: "tgz", path, hash }));
+        const archiveParts = Array.from(archives, ([path, { hash }]) => JSON.stringify({ type: "tgz", path, hash }));
         return [...packageSpecs, ...localParts, ...archiveParts];
     };
     const refreshLocalPackageCacheKeys = async (): Promise<void> => {
@@ -377,6 +404,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // What the index in place said while it was built, and what reading from it has said
     // since. A build fills a list of its own: it is put in place with its index, never before.
     let reportEntries: ReportEntry[] = [];
+    // The cache key of the index in place: its list of packages and their bytes.
+    let keyInPlace: string | undefined;
     const reportSink: PatchReportSink = (entry) => {
         reportEntries.push(entry);
     };
@@ -432,7 +461,51 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // The packages changed: the index over them is built beside the one in place and takes
     // its place only when it is whole. A build that fails changes nothing.
     const rebuildWithCurrentConfig = async (): Promise<void> => {
-        put(await build());
+        const built = await build();
+        if (built !== IN_PLACE) put(built);
+    };
+
+    // What is installed for each package of the list: for an archive, the copy kept when it
+    // was added — and only while it is those bytes still. A copy that is gone (the working
+    // directory was emptied) is taken again from the path while the file there is the same
+    // bytes; other bytes there are another archive, and that one has to be added.
+    const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+    const readOrMissing = (file: string): Promise<Uint8Array | undefined> =>
+        afs.readFile(file).catch((error: unknown) => {
+            if (isMissingFile(error)) return undefined;
+            throw new FcmError("IO_FAILED", `Cannot read ${file}`, { cause: error });
+        });
+    const installSources = (): Promise<string[]> =>
+        Promise.all(
+            packageSpecs.map(async (spec) => {
+                const archive = archives.get(spec);
+                if (!archive) return spec;
+                const kept = await readOrMissing(archive.kept);
+                if (kept && sha256(kept) === archive.hash) return archive.kept;
+                const live = await readOrMissing(spec);
+                if (live && sha256(live) === archive.hash) return keepArchive(workingDir, live, archive.hash);
+                throw new FcmError(
+                    "INSTALL_FAILED",
+                    `The copy kept of the archive ${spec} is ${kept ? "changed" : "missing"} (${archive.kept}) and the file at the path is not those bytes: add the archive again`,
+                );
+            }),
+        );
+
+    // A path to an archive in the list of packages (Config.packages, addPackages) is an archive
+    // added: named by its manifest, its bytes kept and part of the cache key. A folder, or a
+    // path with nothing at it, is left to the installer.
+    const adoptListedArchives = async (): Promise<void> => {
+        for (const spec of packageSpecs) {
+            if (!isPathSpec(spec) || archives.has(spec)) continue;
+            const stat = await afs.stat(spec).catch((error: unknown) => {
+                if (isMissingFile(error)) return undefined;
+                throw new FcmError("IO_FAILED", `Cannot read ${spec}`, { cause: error });
+            });
+            if (!stat?.isFile()) continue;
+            const { id, hash, bytes } = await packageOfTgz(spec);
+            pathPackageMeta.set(spec, id);
+            archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
+        }
     };
 
     const packageRefToPackageMeta = async () => {
@@ -512,7 +585,11 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // beside the one in place: nothing of the manager is changed here. The list of packages is
     // the cache key, so a list that changed is installed into a folder of its own — the files
     // of the index in place are not touched.
-    const build = async (): Promise<{ record: ExtendedCache; said: ReportEntry[] }> => {
+    // The same list, the same bytes as the index in place: that index is the index over them.
+    // Nothing is built — a build would install into the folder the index in place reads.
+    // What it adds to the lists (an archive named in the list) is taken back with them by the
+    // change it is part of.
+    const build = async (): Promise<Built | typeof IN_PLACE> => {
         const said: ReportEntry[] = [];
         const report: PatchReportSink = (entry) => {
             said.push(entry);
@@ -527,6 +604,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             });
         }
 
+        await adoptListedArchives();
         await refreshLocalPackageCacheKeys();
         await ensureDir(workingDir);
         // dropCache: nothing kept on disk is loaded. Only a manager built from nothing removes
@@ -537,6 +615,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             await flushCacheFromDisk(workingDir);
         }
         const { cacheKey, npmPackagePath } = cacheRecordPaths(workingDir, packageManager, getCacheKeyPackages());
+        if (initialized && cacheKey === keyInPlace) return IN_PLACE;
 
         const cachedData = dropCache ? undefined : await loadCacheRecordFromDisk(workingDir, cacheKey);
         const nodeModulesPath = Path.join(npmPackagePath, "node_modules");
@@ -577,7 +656,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 next.referenceManager.set(id, metadata);
             });
         } else {
-            await installPackages(packageSpecs, npmPackagePath, packageManager, registry, {
+            await installPackages(await installSources(), npmPackagePath, packageManager, registry, {
                 patches: effectivePatches.packageJson,
                 report,
             });
@@ -593,14 +672,15 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
 
         applyIndexEntryPatches(next, effectivePatches.indexEntry, report);
-        return { record: next, said };
+        return { record: next, said, key: cacheKey };
     };
 
     // In one step, with nothing awaited in between: the index, its report, that it is there,
     // its number.
-    const put = (built: { record: ExtendedCache; said: ReportEntry[] }): void => {
+    const put = (built: Built): void => {
         cache = built.record;
         reportEntries = built.said;
+        keyInPlace = built.key;
         searchParamsCache.clear();
         initialized = true;
         revision += 1;
@@ -608,13 +688,18 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     // Without the queue: for a change that is already in it.
     const initNow = async (): Promise<Record<string, PackageId>> => {
-        if (!initialized) put(await build());
+        if (!initialized) {
+            const built = await build();
+            // Not initialized: there is no index in place for a build to be.
+            if (built !== IN_PLACE) put(built);
+        }
         return packageRefToPackageMeta();
     };
-    const init = (): Promise<Record<string, PackageId>> => exclusive(initNow);
+    const init = (): Promise<Record<string, PackageId>> => exclusive(() => restoring(initNow));
 
     const destroyNow = (): void => {
         cache = createCacheRecord();
+        keyInPlace = undefined;
         searchParamsCache.clear();
         // The report explains the index being torn down.
         reportEntries = [];
@@ -635,18 +720,20 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     type Standing = {
         specs: string[];
         metas: Map<string, PackageId>;
-        archives: Map<string, string>;
+        archives: Map<string, { hash: string; kept: string }>;
         locals: Map<string, LocalPackageEntry>;
         record: ExtendedCache;
+        key: string | undefined;
         said: ReportEntry[];
         ready: boolean;
     };
     const standing = (): Standing => ({
         specs: [...packageSpecs],
         metas: new Map(pathPackageMeta),
-        archives: new Map(archiveHashes),
+        archives: new Map(archives),
         locals: new Map(Array.from(localPackages, ([path, entry]) => [path, { ...entry }])),
         record: cache,
+        key: keyInPlace,
         said: reportEntries,
         ready: initialized,
     });
@@ -656,12 +743,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         packageSpecs.splice(0, packageSpecs.length, ...before.specs);
         pathPackageMeta.clear();
         for (const [key, meta] of before.metas) pathPackageMeta.set(key, meta);
-        archiveHashes.clear();
-        for (const [key, hash] of before.archives) archiveHashes.set(key, hash);
+        archives.clear();
+        for (const [key, archive] of before.archives) archives.set(key, archive);
         localPackages.clear();
         for (const [key, entry] of before.locals) localPackages.set(key, entry);
         if (cache === before.record && initialized === before.ready) return;
         cache = before.record;
+        keyInPlace = before.key;
         reportEntries = before.said;
         searchParamsCache.clear();
         initialized = before.ready;
@@ -1046,12 +1134,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // Without the queue: resolveMissing calls it from inside its own turn and undoes it itself.
     const addTgzPackageNow = async (config: TgzPackageConfig): Promise<PackageId> => {
         const archivePath = Path.resolve(config.archivePath);
-        // Named by the archive itself; installed once, by the build, into the folder of the new
-        // list of packages.
-        const { id, hash } = await packageOfTgz(archivePath);
+        // Named by the archive itself; its bytes are kept as they are now, and the build installs
+        // that copy, once, into the folder of the new list of packages.
+        const { id, hash, bytes } = await packageOfTgz(archivePath);
+        const kept = await keepArchive(workingDir, bytes, hash);
 
         pathPackageMeta.set(archivePath, id);
-        archiveHashes.set(archivePath, hash);
+        archives.set(archivePath, { hash, kept });
         if (!packageSpecs.includes(archivePath)) {
             packageSpecs.push(archivePath);
         }
