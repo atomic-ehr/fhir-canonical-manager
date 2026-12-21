@@ -345,7 +345,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         registry = config.registry.endsWith("/") ? config.registry : `${config.registry}/`;
     }
 
-    const cache = createCacheRecord();
+    // The index. Never changed where it stands: a build fills a record of its own and puts it
+    // in place whole, a drop puts an empty one — a build that fails leaves nothing behind.
+    let cache = createCacheRecord();
     let initialized = false;
     // Grows each time the index is built or dropped — every change of what is answered goes
     // through one of the two (CanonicalManager.revision).
@@ -362,7 +364,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // A question resolveMissing could not answer (url + version + package + context): not asked again.
     const missingKeys = new Set<string>();
     let installsLeft = config.resolveMissing?.maxInstalls ?? 10;
-    // resolveMissing changes the index one install at a time; readers wait while one runs.
+    // The index changes one change at a time — a package added, an install of resolveMissing;
+    // readers wait while one runs.
     let mutation: Promise<void> = Promise.resolve();
     let mutating = 0;
     const settled = async (): Promise<void> => {
@@ -483,6 +486,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     const init = async (): Promise<Record<string, PackageId>> => {
         if (initialized) return packageRefToPackageMeta();
+        // The report explains one build: what a build that failed said is not said twice.
+        reportEntries.length = 0;
 
         // Validate + resolve up front so the both-set error / deprecation fires regardless of cache state.
         const packageIndexMode = resolvePackageIndexMode(config);
@@ -531,11 +536,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 cachedManifestsCurrent;
         }
 
+        const next = createCacheRecord();
         if (isCacheValid && cachedData) {
-            cache.entries = cachedData.entries;
-            cache.packages = cachedData.packages;
+            next.entries = cachedData.entries;
+            next.packages = cachedData.packages;
             Object.entries(cachedData.references).forEach(([id, metadata]) => {
-                cache.referenceManager.set(id, metadata);
+                next.referenceManager.set(id, metadata);
             });
         } else {
             await installPackages(packageSpecs, npmPackagePath, packageManager, registry, {
@@ -545,25 +551,25 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             await installConfiguredLocalPackages(npmPackagePath);
             // A manager with no packages yet (resolveMissing fills it) has nothing installed.
             await ensureDir(nodeModulesPath);
-            await loadPackagesIntoCache(cache, npmPackagePath, {
+            await loadPackagesIntoCache(next, npmPackagePath, {
                 packageIndexMode,
                 patches: effectivePatches,
                 report: reportSink,
             });
-            await saveCacheRecordToDisk(cache, workingDir, packageManager, getCacheKeyPackages());
+            await saveCacheRecordToDisk(next, workingDir, packageManager, getCacheKeyPackages());
         }
 
-        applyIndexEntryPatches(cache, effectivePatches.indexEntry, reportSink);
+        applyIndexEntryPatches(next, effectivePatches.indexEntry, reportSink);
 
+        // In one step, with nothing awaited in between: the index, that it is there, its number.
+        cache = next;
         initialized = true;
         revision += 1;
         return packageRefToPackageMeta();
     };
 
     const destroy = async (): Promise<void> => {
-        cache.entries = {};
-        cache.packages = {};
-        cache.referenceManager.clear();
+        cache = createCacheRecord();
         searchParamsCache.clear();
         // The report explains the index being torn down.
         reportEntries.length = 0;
@@ -572,11 +578,39 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
 
     const getPackages = async (): Promise<PackageId[]> => {
+        await settled();
         ensureInitialized();
-        return Object.values(cache.packages).map((p: PackageInfo) => p.id);
+        return Object.values(cache.packages).map((p: PackageInfo) => ({ ...p.id }));
     };
 
-    const addPackages = async (...newPackages: string[]): Promise<Record<string, PackageId>> => {
+    // A change of the packages that fails takes back what it asked for: the list of packages
+    // is the one before it, and a manager that was ready is built again over that list. The
+    // error thrown is the error of the change. When the old list does not build either, the
+    // manager is left not initialized — the next init() says why.
+    const restoring = async <T>(change: () => Promise<T>): Promise<T> => {
+        const specs = [...packageSpecs];
+        const metas = new Map(pathPackageMeta);
+        const locals = new Map(localPackages);
+        const wasReady = initialized;
+        try {
+            return await change();
+        } catch (error) {
+            packageSpecs.splice(0, packageSpecs.length, ...specs);
+            pathPackageMeta.clear();
+            for (const [key, meta] of metas) pathPackageMeta.set(key, meta);
+            localPackages.clear();
+            for (const [key, entry] of locals) localPackages.set(key, entry);
+            if (wasReady) await rebuildWithCurrentConfig().catch(() => undefined);
+            throw error;
+        }
+    };
+
+    // A package added is a change of the index like an install of resolveMissing: one at a
+    // time, and who asks meanwhile waits for it (settled) instead of finding no index.
+    const addPackages = (...newPackages: string[]): Promise<Record<string, PackageId>> =>
+        exclusive(() => restoring(() => addPackagesNow(...newPackages)));
+
+    const addPackagesNow = async (...newPackages: string[]): Promise<Record<string, PackageId>> => {
         if (newPackages.length === 0) return packageRefToPackageMeta();
 
         const normalized = newPackages.map(normalizePackageSpec);
@@ -620,6 +654,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
         choose(canonicalUrl, options);
 
+    // What is answered is a copy: the index is changed by a build only, never by who asked.
+    const entryCopy = (entry: IndexEntry): IndexEntry => ({
+        ...entry,
+        ...(entry.package ? { package: { ...entry.package } } : {}),
+    });
+
     const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
         await settled();
         ensureInitialized();
@@ -628,7 +668,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         if (!found && config.resolveMissing && (await installMissingOnce(canonicalUrl, options))) {
             found = await lookupEntry(canonicalUrl, options);
         }
-        if (found) return found;
+        if (found) return entryCopy(found);
         if ((cache.entries[canonicalUrl] || []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
         }
@@ -680,44 +720,27 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
     };
 
-    const searchEntries = async (params: {
-        kind?: string;
-        url?: string;
-        type?: string;
-        version?: string;
-        package?: PackageId;
-    }): Promise<IndexEntry[]> => {
-        await settled();
-        ensureInitialized();
+    type EntryFilter = { kind?: string; url?: string; type?: string; version?: string; package?: PackageId };
 
-        let results: IndexEntry[] = [];
-
-        if (params.url) {
-            results = cache.entries[params.url] || [];
-        } else {
-            for (const entries of Object.values(cache.entries)) {
-                results.push(...entries);
-            }
-        }
-
-        if (params.kind !== undefined) {
-            results = results.filter((e) => e.kind === params.kind);
-        }
-
-        if (params.type !== undefined) {
-            results = results.filter((e) => e.type === params.type);
-        }
-
-        if (params.version !== undefined) {
-            results = results.filter((e) => e.version === params.version);
-        }
-
+    // The entries of the index themselves, for the manager's own use.
+    const entriesOf = (params: EntryFilter): IndexEntry[] => {
+        let results: IndexEntry[] = params.url
+            ? (cache.entries[params.url] ?? [])
+            : Object.values(cache.entries).flat();
+        if (params.kind !== undefined) results = results.filter((e) => e.kind === params.kind);
+        if (params.type !== undefined) results = results.filter((e) => e.type === params.type);
+        if (params.version !== undefined) results = results.filter((e) => e.version === params.version);
         if (params.package) {
             const pkg = params.package;
             results = results.filter((e) => e.package?.name === pkg.name && e.package?.version === pkg.version);
         }
-
         return results;
+    };
+
+    const searchEntries = async (params: EntryFilter): Promise<IndexEntry[]> => {
+        await settled();
+        ensureInitialized();
+        return entriesOf(params).map(entryCopy);
     };
 
     const search = async (params: {
@@ -741,6 +764,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             package?: PackageId;
         },
     ): Promise<IndexEntry[]> => {
+        await settled();
         ensureInitialized();
 
         // Start with base search using filters
@@ -764,47 +788,30 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
 
     const getSearchParametersForResource = async (resourceType: string): Promise<SearchParameter[]> => {
+        await settled();
         ensureInitialized();
 
-        // Check cache first
-        if (searchParamsCache.has(resourceType)) {
-            const cached = searchParamsCache.get(resourceType);
-            if (cached) {
-                return cached;
-            }
-        }
+        // What is kept is never handed out: a caller that changes its list changes no one else's.
+        const kept = searchParamsCache.get(resourceType);
+        if (kept) return structuredClone(kept);
 
-        // Query all SearchParameter resources
-        // Note: We search by resourceType, not type, because for SearchParameter resources,
-        // 'type' refers to the search parameter type (token, string, etc.)
-        const allEntries = await searchEntries({});
-        const searchParamEntries = allEntries.filter((entry) => entry.resourceType === "SearchParameter");
-
+        const asked = revision;
+        // By resourceType, not type: the `type` of a SearchParameter is the kind of the
+        // parameter (token, string, …).
         const results: SearchParameter[] = [];
-
-        for (const entry of searchParamEntries) {
+        for (const entry of entriesOf({}).filter((e) => e.resourceType === "SearchParameter")) {
             const resource = await read(entry);
-
-            // Check if this parameter applies to the requested resource
             const bases = resource.base || [];
             if (Array.isArray(bases) && bases.includes(resourceType)) {
-                // Return the full original resource - it already contains all fields
-                // Cast through unknown to satisfy TypeScript
                 results.push(resource as unknown as SearchParameter);
             }
         }
+        results.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
 
-        // Sort by code for consistent output
-        results.sort((a, b) => {
-            const codeA = a.code || "";
-            const codeB = b.code || "";
-            return codeA.localeCompare(codeB);
-        });
-
-        // Cache the results
-        searchParamsCache.set(resourceType, results);
-
-        return results;
+        // The index was dropped or built again while the list was read: it is the answer of
+        // the index it was asked of, and is not kept for the next one.
+        if (revision === asked) searchParamsCache.set(resourceType, results);
+        return structuredClone(results);
     };
 
     // resolveMissing: the catalog names packages that hold the url. A candidate is checked
@@ -943,7 +950,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             };
             let id: PackageId;
             try {
-                id = await addTgzPackage({ archivePath });
+                id = await addTgzPackageNow({ archivePath });
             } catch (error) {
                 failed = true;
                 failedFetch(canonicalUrl, candidateId, `install: ${messageOf(error)}`);
@@ -961,13 +968,18 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
 
     const packageJson = async (packageName: PackageName): Promise<PackageJson> => {
+        await settled();
         ensureInitialized();
         const pkg = cache.packages[packageName];
         if (!pkg) throw new FcmError("PACKAGE_NOT_FOUND", `Package ${packageName} not found`);
-        return pkg.packageJson;
+        return structuredClone(pkg.packageJson);
     };
 
-    const addTgzPackage = async (config: TgzPackageConfig): Promise<PackageId> => {
+    const addTgzPackage = (config: TgzPackageConfig): Promise<PackageId> =>
+        exclusive(() => restoring(() => addTgzPackageNow(config)));
+
+    // Without the queue: resolveMissing calls it from inside its own turn and undoes it itself.
+    const addTgzPackageNow = async (config: TgzPackageConfig): Promise<PackageId> => {
         const archivePath = Path.resolve(config.archivePath);
         const { npmPackagePath } = cacheRecordPaths(workingDir, packageManager, getCacheKeyPackages());
         await ensureDir(npmPackagePath);
@@ -984,7 +996,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return { name, version };
     };
 
-    const addLocalPackage = async (config: LocalPackageConfig): Promise<PackageId> => {
+    const addLocalPackage = (config: LocalPackageConfig): Promise<PackageId> =>
+        exclusive(() => restoring(() => addLocalPackageNow(config)));
+
+    const addLocalPackageNow = async (config: LocalPackageConfig): Promise<PackageId> => {
         const normalizedConfig = {
             ...config,
             path: Path.resolve(config.path),

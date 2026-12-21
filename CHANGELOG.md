@@ -8,6 +8,20 @@
   computed from an answer: keep it under the revision read before the question. A manager in memory is `0`;
   `createResolver` takes an optional `revision` (default `0`); `createXverResolver` grows on `flushCache`; a
   chain grows when any of its managers does and when it forgets its reference ids.
+- What the revision stands on (review of `revision()`): an answer changes only when the number does.
+  - Answers are copies: `resolveEntry`, `searchEntries`, `packages`, `packageJson` and
+    `getSearchParametersForResource` no longer hand out the entries, arrays and manifests of the index
+    (`(await m.searchEntries({ url })).pop()` used to remove the entry from the index). A manager in memory
+    copies the resources it is given.
+  - The index is built aside and put in place in one step: a build that fails leaves no half of itself for
+    the next one to add to.
+  - `addPackages`, `addTgzPackage` and `addLocalPackage` run one at a time, in the queue `resolveMissing`
+    uses; a question asked meanwhile waits and is answered from the new index instead of failing with
+    `NOT_INITIALIZED`. A package that fails to be added is taken back — the manager is built again over the
+    packages it had.
+  - Search parameters read while the index was dropped are not kept for the next index.
+  - A chain throws `INVALID_CONFIG` for a revision that is not a whole number, 0 or more, and for a sum past
+    the exact integers.
 - **Breaking for a manager written by hand**: `CanonicalManager` has one more method, and `chainManagers`
   refuses a manager without it (`INVALID_CONFIG`, naming its place in the chain). Managers made by this
   package (`CanonicalManager`, `createMemoryManager`, `createResolver`, `createXverResolver`) have it.

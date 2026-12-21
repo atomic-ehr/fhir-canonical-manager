@@ -112,7 +112,9 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
                 ...(str("version") ? { version: str("version") } : {}),
                 package: id,
             };
-            byId.set(refId, { entry, resource: { ...raw, id: refId, resourceType } as Resource });
+            // A copy of its own: who changes the resource it gave changes nothing here — the
+            // revision of a memory manager never moves, so its answers must not either.
+            byId.set(refId, { entry, resource: { ...structuredClone(raw), id: refId, resourceType } as Resource });
             all.push(entry);
             if (entry.url) {
                 const list = byUrl.get(entry.url) ?? [];
@@ -133,9 +135,15 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             return manifest?.dependencies as Record<string, string> | undefined;
         });
 
+    // What is answered is a copy: the index is never changed by who asked.
+    const entryCopy = (entry: IndexEntry): IndexEntry => ({
+        ...entry,
+        ...(entry.package ? { package: { ...entry.package } } : {}),
+    });
+
     const resolveEntry = async (url: string, options?: LookupOptions): Promise<IndexEntry> => {
         const found = choose(url, options);
-        if (found) return found;
+        if (found) return entryCopy(found);
         if ((byUrl.get(url) ?? []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${url}`);
         }
@@ -164,7 +172,7 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             const pkg = params.package;
             results = results.filter((e) => e.package?.name === pkg.name && e.package?.version === pkg.version);
         }
-        return results;
+        return results.map(entryCopy);
     };
 
     const notSupported = (what: string) => async (): Promise<never> => {

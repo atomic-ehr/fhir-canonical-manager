@@ -144,8 +144,30 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
             idOf.clear();
             for (const manager of managers) await manager.flushCache();
         },
-        // Every part only grows, so the sum grows whenever one of them does.
-        revision: () => managers.reduce((sum, manager) => sum + manager.revision(), forgotten),
+        // Every part only grows, so the sum grows whenever one of them does — while it is a
+        // number that can be told from the next one. A part that is not a count (NaN, a
+        // fraction, a negative) or a sum past the exact integers is an error, not a revision
+        // two states could share.
+        revision: () => {
+            let sum = forgotten;
+            managers.forEach((manager, layer) => {
+                const part = manager.revision();
+                if (!Number.isSafeInteger(part) || part < 0) {
+                    throw new FcmError(
+                        "INVALID_CONFIG",
+                        `chainManagers: the revision of manager ${layer} is ${String(part)} — it must be a whole number, 0 or more`,
+                    );
+                }
+                sum += part;
+            });
+            if (!Number.isSafeInteger(sum)) {
+                throw new FcmError(
+                    "INVALID_CONFIG",
+                    "chainManagers: the revisions of the chain add up past the exact integers",
+                );
+            }
+            return sum;
+        },
         packages: () => each((m) => m.packages()),
         addPackages: (...names) => firstThatDoes("addPackages", (m) => m.addPackages(...names)),
         addTgzPackage: (config) => firstThatDoes("addTgzPackage", (m) => m.addTgzPackage(config)),
@@ -183,8 +205,10 @@ export interface ResolverFunctions {
     /** What it has, for searches; none when not given. */
     searchEntries?: CanonicalManager["searchEntries"];
     /**
-     * A number that grows when its answers may have changed (`CanonicalManager.revision`).
-     * Not given: its answers never change.
+     * A number that grows when its answers may have changed (`CanonicalManager.revision`): a
+     * whole number, 0 or more, that never goes back and never repeats for another state — a
+     * counter, not a clock or a hash. A chain adds the revisions of its managers up and
+     * refuses one that is not such a number. Not given: its answers never change.
      */
     revision?: CanonicalManager["revision"];
 }

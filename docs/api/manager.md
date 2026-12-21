@@ -67,7 +67,8 @@ await manager.destroy();
 A number that grows each time what the manager answers may have changed: the index built (`init`, a
 package added, a package fetched by `resolveMissing`) or dropped (`destroy`, `flushCache`). It never goes
 back and a question changes nothing. Keep what is computed from an answer under the revision read before
-the question (README, `revision()`).
+the question (README, `revision()`). Answers are copies; a package being added is one change at a time and
+a question asked meanwhile waits for it; a package that fails to be added is taken back.
 
 ```typescript
 const asked = manager.revision();

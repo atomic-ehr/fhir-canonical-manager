@@ -725,11 +725,28 @@ if (manager.revision() === asked) kept.set(`${asked}|${url}`, schema);
 
 Read it before the question, not after: a question may itself fetch a package (`resolveMissing`).
 
+What the number stands on:
+
+- **An answer is a copy.** Entries, lists of entries, manifests (`packageJson`), package ids and search
+  parameters are yours to change: the index is changed by a build only. A manager in memory copies the
+  resources it is given, so changing them afterwards changes nothing.
+- **A change is whole or not at all.** The index is built aside and put in place in one step. A package
+  that fails to be added (`addPackages`, `addTgzPackage`, `addLocalPackage`) is taken back: the manager is
+  built again over the packages it had, and the error of the change is thrown.
+- **One change at a time, and readers wait.** A question asked while a package is being added waits for
+  it and is answered from the new index — it does not fail with `NOT_INITIALIZED`.
+- **Two things the manager cannot see.** The installed files are read at each `read`: do not change them by
+  hand under a manager that is running (add the package again instead). A `patches` handler must give the
+  same result for the same input: one that depends on a clock or on outside state changes answers without
+  a new revision.
+
 A manager in memory never changes (`0`). A resolver made by `createResolver` is `0` unless it is given
 its own `revision`; `createXverResolver` grows on `flushCache`. A chain (`resources`, `resolvers`,
 `chainManagers`) grows when any of its managers does, and when the chain itself forgets the reference
 ids it handed out (`destroy`, `flushCache`). `chainManagers` refuses a manager without `revision()`
-(`INVALID_CONFIG`).
+(`INVALID_CONFIG`). A `revision` of your own is a counter — a whole number, 0 or more, that never goes
+back: a chain adds the numbers up and throws `INVALID_CONFIG` for one that is not (a fraction, `NaN`, a
+negative) or for a sum past the exact integers.
 
 ### A manager in memory: `createMemoryManager(config)`
 
