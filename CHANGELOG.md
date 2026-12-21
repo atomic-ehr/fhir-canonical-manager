@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.38
 
 - `revision(): number` on every manager (FHIR-112): a number that grows each time what the manager answers
   may have changed — the index built (`init`, a package added, a package fetched by `resolveMissing`) or
