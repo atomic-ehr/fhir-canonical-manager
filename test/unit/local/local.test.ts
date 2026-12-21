@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isFcmError } from "../../../src";
-import { installLocalFolder, sameArchive } from "../../../src/local";
+import { installLocalFolder } from "../../../src/local";
 
 const RESOURCE_CONTENT = {
     resourceType: "StructureDefinition",
@@ -158,28 +158,5 @@ describe("a local folder without .index.json: every resource file is read", () =
         }
         expect(isFcmError(error, "INSTALL_FAILED")).toBe(true);
         expect((error as Error).message).toContain("StructureDefinition-Broken.json");
-    });
-});
-
-describe("sameArchive: the dependency the package manager wrote for an archive", () => {
-    const root = path.join(process.cwd(), "tmp", "same-archive");
-    const base = path.join(root, "node");
-    const archive = path.join(root, "zz-example.tgz");
-
-    test("the path itself, or file:<path>, absolute or relative to the folder of package.json", () => {
-        expect(sameArchive(archive, archive, base)).toBe(true);
-        expect(sameArchive(`file:${archive}`, archive, base)).toBe(true);
-        expect(sameArchive("file:../zz-example.tgz", archive, base)).toBe(true);
-        expect(sameArchive("../zz-example.tgz", archive, base)).toBe(true);
-    });
-
-    test("relative to the folder of package.json, not to the current one", () => {
-        expect(sameArchive(path.relative(process.cwd(), archive), archive, base)).toBe(false);
-    });
-
-    test("another archive is not it, whether its name starts the same way or not", () => {
-        expect(sameArchive("file:../aa-example.tgz", archive, base)).toBe(false);
-        expect(sameArchive(`file:${archive}.old`, archive, base)).toBe(false);
-        expect(sameArchive(`${archive}-1`, archive, base)).toBe(false);
     });
 });

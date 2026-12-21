@@ -180,7 +180,7 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     };
 
     const packageMap = (): Record<string, PackageId> =>
-        Object.fromEntries(ids.map((id) => [`${id.name}@${id.version}`, id]));
+        Object.fromEntries(ids.map((id) => [`${id.name}@${id.version}`, { ...id }]));
 
     return {
         init: async () => packageMap(),

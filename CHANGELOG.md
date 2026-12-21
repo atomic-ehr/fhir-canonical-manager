@@ -15,10 +15,20 @@
     copies the resources it is given.
   - The index is built aside and put in place in one step: a build that fails leaves no half of itself for
     the next one to add to.
-  - `addPackages`, `addTgzPackage` and `addLocalPackage` run one at a time, in the queue `resolveMissing`
-    uses; a question asked meanwhile waits and is answered from the new index instead of failing with
-    `NOT_INITIALIZED`. A package that fails to be added is taken back — the manager is built again over the
-    packages it had.
+  - `init`, `destroy`, `flushCache`, `addPackages`, `addTgzPackage` and `addLocalPackage` run one at a
+    time, in the queue `resolveMissing` uses; a question asked meanwhile waits and is answered from the new
+    index instead of failing with `NOT_INITIALIZED`.
+  - A package that fails to be added changes nothing: the new index is built beside the one in place, in
+    the folder of the new list of packages, and the one in place — its files, its report, its revision —
+    stays. Before, the package was installed into the folder of the index in place, and a manager that was
+    ready could be left not initialized (`addTgzPackage` of an archive a patch rejects; `addLocalPackage`
+    of a folder whose `package.json` broke).
+  - `addTgzPackage` reads the name and version from the archive (`package/package.json`) instead of
+    installing it to find out; an archive without them is `INSTALL_FAILED`. The bytes of an archive are
+    part of the cache key: one replaced under the same path is indexed again.
+  - `dropCache: true` removes the records on disk when a manager is built from nothing; under an index in
+    place it only keeps the record of the new list from being loaded.
+  - The ids `init()` and `addPackages()` answer are copies, in memory too.
   - Search parameters read while the index was dropped are not kept for the next index.
   - A chain throws `INVALID_CONFIG` for a revision that is not a whole number, 0 or more, and for a sum past
     the exact integers.

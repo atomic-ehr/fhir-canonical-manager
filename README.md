@@ -730,11 +730,16 @@ What the number stands on:
 - **An answer is a copy.** Entries, lists of entries, manifests (`packageJson`), package ids and search
   parameters are yours to change: the index is changed by a build only. A manager in memory copies the
   resources it is given, so changing them afterwards changes nothing.
-- **A change is whole or not at all.** The index is built aside and put in place in one step. A package
-  that fails to be added (`addPackages`, `addTgzPackage`, `addLocalPackage`) is taken back: the manager is
-  built again over the packages it had, and the error of the change is thrown.
-- **One change at a time, and readers wait.** A question asked while a package is being added waits for
-  it and is answered from the new index — it does not fail with `NOT_INITIALIZED`.
+- **A change is whole or not at all.** The index over a new list of packages is built beside the one in
+  place — installed into a folder of its own, since the list is the cache key — and takes its place in one
+  step. A package that fails to be added (`addPackages`, `addTgzPackage`, `addLocalPackage`) changes
+  nothing: the index in place, its files, its report and its revision stay, and the error of the change is
+  thrown. Nothing is built again to get back, so getting back cannot fail.
+- **An archive is named by its own `package/package.json`** and is part of the cache key by its bytes: an
+  archive replaced under the same path is another package set.
+- **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
+  package fetched run one after another; a question asked meanwhile waits and is answered from the new
+  index — it does not fail with `NOT_INITIALIZED`.
 - **Two things the manager cannot see.** The installed files are read at each `read`: do not change them by
   hand under a manager that is running (add the package again instead). A `patches` handler must give the
   same result for the same input: one that depends on a clock or on outside state changes answers without

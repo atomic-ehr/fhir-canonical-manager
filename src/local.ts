@@ -3,8 +3,7 @@ import * as Path from "node:path";
 import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
 import { isPathSpec, parsePackageRef } from "./manager/package-spec.js";
-import { installPackages } from "./package.js";
-import type { IndexFile, IndexFileEntry, LocalPackageConfig, PackageId, PackageManager } from "./types/index.js";
+import type { IndexFile, IndexFileEntry, LocalPackageConfig, PackageId } from "./types/index.js";
 
 const parseDependencySpec = (spec: string): PackageId | undefined => {
     const trimmed = spec.trim();
@@ -27,48 +26,6 @@ interface FhirResource {
     kind?: string;
     type?: string;
 }
-
-export const installTgzPackage = async (
-    archivePath: string,
-    destPath: string,
-    packageManager: PackageManager,
-    registry?: string,
-): Promise<PackageId> => {
-    if (!(await fileExists(archivePath))) {
-        throw new FcmError("INSTALL_FAILED", `TGZ archive not found: ${archivePath}`);
-    }
-
-    await installPackages([archivePath], destPath, packageManager, registry);
-
-    const rootPackageJsonPath = Path.join(destPath, "package.json");
-    const rootPackageJson = JSON.parse(await afs.readFile(rootPackageJsonPath, "utf-8"));
-    const dependencies = rootPackageJson.dependencies || {};
-
-    for (const [depName, depVersion] of Object.entries(dependencies)) {
-        if (sameArchive(depVersion as string, archivePath, destPath)) {
-            const pkgPath = depName.startsWith("@")
-                ? Path.join(destPath, "node_modules", ...depName.split("/"))
-                : Path.join(destPath, "node_modules", depName);
-
-            const pkgJsonPath = Path.join(pkgPath, "package.json");
-            if (await fileExists(pkgJsonPath)) {
-                const pkgJson = JSON.parse(await afs.readFile(pkgJsonPath, "utf-8"));
-                return { name: pkgJson.name, version: pkgJson.version };
-            }
-        }
-    }
-
-    throw new FcmError("INSTALL_FAILED", `Failed to identify installed package from tgz: ${archivePath}`);
-};
-
-// The dependency the package manager wrote for an archive: the path itself or `file:<path>`,
-// absolute or relative to the folder the package.json is in (`base`). Compared as one
-// resolved path — never by a substring, which would take another archive whose name starts
-// the same way. Nothing else is taken for it: no "first package in node_modules".
-export const sameArchive = (spec: string, archivePath: string, base: string): boolean => {
-    const path = spec.startsWith("file:") ? spec.slice("file:".length) : spec;
-    return Path.resolve(base, path) === Path.resolve(archivePath);
-};
 
 const generateIndexJson = async (targetPath: string): Promise<void> => {
     const files: IndexFileEntry[] = [];
