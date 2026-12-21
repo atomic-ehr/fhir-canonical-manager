@@ -750,9 +750,10 @@ What the number stands on:
 - **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
   package fetched run one after another; a question asked meanwhile waits and is answered from the new
   index — it does not fail with `NOT_INITIALIZED`.
-- **Three things the manager cannot see.** The installed files are read at each `read`: do not change them
-  by hand under a manager that is running — adding the same package again builds nothing; `flushCache()`
-  and `init()` install them again. A `patches` handler must give the same result for the same input: one
+- **Three things the manager cannot see.** The installed files are read at each `read`, and the copies it
+  keeps (`<workingDir>/archives`, `<workingDir>/locals`) are taken as unchanged between the check of their
+  hash and the install: do not change any of them by hand under a manager that is running or building —
+  adding the same package again builds nothing; `flushCache()` and `init()` install them again. A `patches` handler must give the same result for the same input: one
   that depends on a clock or on outside state changes answers without a new revision. A package named by
   an address (`https://…`) or by a moving version (`name@latest`) is in the cache key by that name, not by
   its bytes: what the address serves later is not seen until the cache is flushed.
