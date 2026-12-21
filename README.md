@@ -738,15 +738,24 @@ What the number stands on:
 - **An archive is named by its own `package/package.json`** and is part of the cache key by its bytes: an
   archive replaced under the same path and added again is another package set. The bytes added are kept
   (`<workingDir>/archives/<sha256>.tgz`) and it is that copy a build installs — an archive replaced and
-  not added again changes nothing. A path to an archive in `packages` is an archive added. A list and
-  bytes that are those of the index in place build nothing: adding the same package twice is not a change.
+  not added again changes nothing. A path to an archive in `packages` is an archive added, and
+  `addPackages` of that path reads it again, as `addTgzPackage` does. A list and bytes that are those of
+  the index in place build nothing: adding the same package twice is not a change.
+- **A local folder is copied, and the copy is what is hashed and installed** (`<workingDir>/locals/<sha256>`):
+  the cache key names the very files of the index, whatever is done to the folder while it is read. A
+  folder is something a person edits, so every build reads it again — edited, it is another package set
+  at the next change (`addLocalPackage`, `addPackages`, `init`). Its `dependencies` are packages of the
+  registry (`name@version`); a path there is `INVALID_PACKAGE_REF` — add an archive with `addTgzPackage`
+  and a folder with `addLocalPackage`.
 - **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
   package fetched run one after another; a question asked meanwhile waits and is answered from the new
   index — it does not fail with `NOT_INITIALIZED`.
-- **Two things the manager cannot see.** The installed files are read at each `read`: do not change them by
-  hand under a manager that is running (add the package again instead). A `patches` handler must give the
-  same result for the same input: one that depends on a clock or on outside state changes answers without
-  a new revision.
+- **Three things the manager cannot see.** The installed files are read at each `read`: do not change them
+  by hand under a manager that is running — adding the same package again builds nothing; `flushCache()`
+  and `init()` install them again. A `patches` handler must give the same result for the same input: one
+  that depends on a clock or on outside state changes answers without a new revision. A package named by
+  an address (`https://…`) or by a moving version (`name@latest`) is in the cache key by that name, not by
+  its bytes: what the address serves later is not seen until the cache is flushed.
 
 A manager in memory never changes (`0`). A resolver made by `createResolver` is `0` unless it is given
 its own `revision`; `createXverResolver` grows on `flushCache`. A chain (`resources`, `resolvers`,

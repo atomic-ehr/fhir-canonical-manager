@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readdirSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -617,5 +618,134 @@ describe("review of revision(): a change that fails changes nothing", () => {
         expect(m.revision()).toBe(before);
         expect(await titleOf(m)).toBe("OLD");
         expect(isFcmError(await caught(m.resolveEntry(E)), "NOT_FOUND")).toBe(true);
+    });
+
+    // Review of ecccf49: a local folder, an archive named again, a dependency by path, a
+    // working directory with a space.
+    const titledFolder = async (name: string, title: string): Promise<{ at: string; write: (t: string) => void }> => {
+        const at = await folder(name, Z);
+        const file = path.join(at, "StructureDefinition-ReviewZ.json");
+        const write = (t: string) => writeFileSync(file, JSON.stringify({ ...sd(Z), title: t }));
+        write(title);
+        return { at, write };
+    };
+    const titleOfZ = async (m: ReturnType<typeof CanonicalManager>) =>
+        ((await m.resolve(Z)) as { title?: string }).title;
+
+    test("a local folder changed while it is being added: what is installed is the copy the cache key names", async () => {
+        const wd = dir();
+        const local = await titledFolder("whole.race", "OLD");
+        const at = await titled("race/a.tgz", "OLD");
+        const config = { name: "whole.race", version: "1.0.0", path: local.at };
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        await m.addTgzPackage({ archivePath: at });
+
+        // The folder of the new list of packages appears after the local folder was read and
+        // before it is installed (the archive is installed first): the folder is edited then.
+        const isRecord = (name: string) => /^[0-9a-f]{64}$/.test(name);
+        const before = new Set(readdirSync(wd).filter(isRecord));
+        let hit = 0;
+        const watch = setInterval(() => {
+            if (hit === 0 && readdirSync(wd).some((name) => isRecord(name) && !before.has(name))) {
+                local.write("NEW");
+                hit += 1;
+            }
+        }, 1);
+        try {
+            await m.addLocalPackage(config);
+        } finally {
+            clearInterval(watch);
+        }
+        expect(hit).toBe(1);
+        expect(await titleOfZ(m)).toBe("OLD");
+
+        // The folder as it was again: another manager over the same working directory finds the
+        // record of those files, and it is those files.
+        local.write("OLD");
+        const again = CanonicalManager({ packages: [], workingDir: wd });
+        await again.init();
+        await again.addTgzPackage({ archivePath: at });
+        await again.addLocalPackage(config);
+        expect(await titleOfZ(again)).toBe("OLD");
+
+        // Edited and added again, it is another package set.
+        local.write("NEW");
+        const revision = again.revision();
+        await again.addLocalPackage(config);
+        expect(again.revision()).toBeGreaterThan(revision);
+        expect(await titleOfZ(again)).toBe("NEW");
+    });
+
+    test("the copy kept of a local folder was changed by hand: it is not trusted, the folder is copied again", async () => {
+        const wd = dir();
+        const local = await titledFolder("whole.kept", "OLD");
+        const config = { name: "whole.kept", version: "1.0.0", path: local.at };
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        await m.addLocalPackage(config);
+
+        const locals = path.join(wd, "locals");
+        const copies = await fs.readdir(locals);
+        expect(copies).toHaveLength(1);
+        await fs.writeFile(
+            path.join(locals, String(copies[0]), "StructureDefinition-ReviewZ.json"),
+            JSON.stringify({ ...sd(Z), title: "TAMPERED" }),
+        );
+        // Built from nothing, nothing on disk loaded: the folder is read and installed again.
+        const again = CanonicalManager({ packages: [], workingDir: wd, dropCache: true });
+        await again.init();
+        await again.addLocalPackage(config);
+        expect(await titleOfZ(again)).toBe("OLD");
+    });
+
+    test("addPackages of an archive already in the list reads it again, as addTgzPackage does", async () => {
+        const at = await titled("again/a.tgz", "OLD");
+        const m = CanonicalManager({ packages: [at], workingDir: dir() });
+        await m.init();
+        expect(await titleOf(m)).toBe("OLD");
+        const before = m.revision();
+        // The same bytes: nothing is built.
+        await m.addPackages(at);
+        expect(m.revision()).toBe(before);
+
+        await titled("again/a.tgz", "NEW");
+        await m.addPackages(at);
+        expect(m.revision()).toBeGreaterThan(before);
+        expect(await titleOf(m)).toBe("NEW");
+
+        // Named again and gone: an error, and the archive added stays.
+        await fs.rm(at);
+        const after = m.revision();
+        expect(isFcmError(await caught(m.addPackages(at)), "INSTALL_FAILED")).toBe(true);
+        expect(m.revision()).toBe(after);
+        expect(await titleOf(m)).toBe("NEW");
+    });
+
+    test("a dependency of a local package is a package of the registry: a path is refused", async () => {
+        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        await m.init();
+        const before = m.revision();
+        const at = await titled("dep/a.tgz", "OLD");
+        const local = await folder("whole.dep", Z);
+        for (const dependency of [at, "./dep/a.tgz", " ../a.tgz"]) {
+            const failure = await caught(
+                m.addLocalPackage({ name: "whole.dep", version: "1.0.0", path: local, dependencies: [dependency] }),
+            );
+            expect(isFcmError(failure, "INVALID_PACKAGE_REF")).toBe(true);
+            expect((failure as Error).message).toContain("addTgzPackage");
+        }
+        expect(m.revision()).toBe(before);
+        expect(isFcmError(await caught(m.resolveEntry(Z)), "NOT_FOUND")).toBe(true);
+    });
+
+    test("a working directory with a space in its name: an archive and a local folder are installed", async () => {
+        const wd = path.join(tmpRoot, "with a space", "wd");
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        await m.addTgzPackage({ archivePath: await titled("space/a.tgz", "OLD") });
+        await m.addLocalPackage({ name: "whole.space", version: "1.0.0", path: await folder("whole.space", Z) });
+        expect(await titleOf(m)).toBe("OLD");
+        expect((await m.resolveEntry(Z)).package?.name).toBe("whole.space");
     });
 });

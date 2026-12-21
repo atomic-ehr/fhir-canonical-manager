@@ -29,7 +29,17 @@
   - The bytes of an archive added are kept in `<workingDir>/archives/<sha256>.tgz`, and a build installs that
     copy: before, every build installed from the path, so an archive replaced there (and refused, or not
     added again) reached the files of the index in place under the old cache key — answers changed with
-    the same revision. A path to an archive in `packages` is treated the same way.
+    the same revision. A path to an archive in `packages` is treated the same way, and `addPackages` of
+    that path reads the archive again (before, a path already in the list was skipped: the old resource
+    and the old revision).
+  - A local folder is copied into `<workingDir>/locals/<sha256>` and that copy is what is hashed and
+    installed: before, the folder was hashed, then installed later from the path — files edited in between
+    were indexed under the key of the old ones, and a later manager over the same working directory got
+    them for the old folder.
+  - A dependency of a local package that is a path is refused (`INVALID_PACKAGE_REF`): it was installed
+    from the path with nothing kept and nothing in the key.
+  - A working directory whose name has a space (or another character a package reference may not have)
+    installs archives again: the copy kept is named to the installer by its path from the install folder.
   - A change whose list of packages and bytes are those of the index in place builds nothing (the same
     folder or archive added twice): nothing is installed over the files that index reads.
   - `dropCache: true` removes the records on disk when a manager is built from nothing; under an index in

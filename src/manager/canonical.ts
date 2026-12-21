@@ -267,47 +267,82 @@ const resolveEffectivePatch = (config: Config): Patches => {
 
 interface LocalPackageEntry {
     config: LocalPackageConfig & { path: string };
-    cacheKeyPart: string;
+    /** The folder as a build read it: where its copy is kept, and the part of the cache key that names it. */
+    read?: { kept: string; cacheKeyPart: string };
 }
 
-const hashLocalPackageSource = async (dirPath: string): Promise<string> => {
-    const hash = createHash("sha256");
+const LOCALS_DIR = "locals";
+// Not of the package: neither copied nor hashed.
+const NOT_OF_A_LOCAL_PACKAGE: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
-    const walk = async (currentPath: string) => {
-        const entries = await afs.readdir(currentPath, { withFileTypes: true });
-        entries.sort((a, b) => a.name.localeCompare(b.name));
+// The digest of a folder: every file and folder in it, by its path inside it and its bytes.
+const hashTree = async (root: string): Promise<string> => {
+    const hash = createHash("sha256");
+    const walk = async (dir: string, inside: string): Promise<void> => {
+        const entries = await afs.readdir(dir, { withFileTypes: true });
+        // By code unit, not by locale: the digest is the same on every machine.
+        entries.sort((a, b) => {
+            if (a.name === b.name) return 0;
+            return a.name < b.name ? -1 : 1;
+        });
         for (const entry of entries) {
-            if (entry.name === "node_modules" || entry.name === ".git") {
-                continue;
-            }
-            const fullPath = Path.join(currentPath, entry.name);
+            const name = inside ? `${inside}/${entry.name}` : entry.name;
             if (entry.isDirectory()) {
-                hash.update(`dir:${fullPath}`);
-                await walk(fullPath);
+                hash.update(`dir:${name}\0`);
+                await walk(Path.join(dir, entry.name), name);
             } else if (entry.isFile()) {
-                hash.update(`file:${fullPath}`);
-                const content = await afs.readFile(fullPath);
+                const content = await afs.readFile(Path.join(dir, entry.name));
+                hash.update(`file:${name}\0${content.length}\0`);
                 hash.update(content);
             }
         }
     };
-
-    await walk(dirPath);
+    await walk(root, "");
     return hash.digest("hex");
 };
 
-const createLocalCacheKeyPart = async (config: LocalPackageConfig & { path: string }): Promise<string> => {
-    const dependencies = config.dependencies ? [...config.dependencies].sort() : [];
-    const sourceHash = await hashLocalPackageSource(config.path);
-    return JSON.stringify({
+// The files of a local folder as they are now, kept under their digest. The folder is copied
+// first and the copy is what is hashed: the key names the very bytes a build installs, whatever
+// happens to the folder while it is read or afterwards. Links are followed — the copy holds
+// files and folders only, and all of it is hashed.
+const keepLocal = async (workingDir: string, source: string): Promise<{ hash: string; kept: string }> => {
+    const dir = Path.resolve(workingDir, LOCALS_DIR);
+    await ensureDir(dir);
+    const temp = Path.join(dir, `.${process.pid}.${randomUUID()}.tmp`);
+    try {
+        await afs.cp(source, temp, {
+            recursive: true,
+            dereference: true,
+            filter: (from) => from === source || !NOT_OF_A_LOCAL_PACKAGE.has(Path.basename(from)),
+        });
+        const hash = await hashTree(temp);
+        const kept = Path.join(dir, hash);
+        // A copy already there under this digest is kept only while it is those files still.
+        const there = await hashTree(kept).catch((error: unknown) => {
+            if (isMissingFile(error)) return undefined;
+            throw new FcmError("IO_FAILED", `Cannot read ${kept}`, { cause: error });
+        });
+        if (there === hash) return { hash, kept };
+        await afs.rm(kept, { recursive: true, force: true });
+        await afs.rename(temp, kept);
+        return { hash, kept };
+    } catch (error) {
+        if (error instanceof FcmError) throw error;
+        throw new FcmError("INSTALL_FAILED", `Cannot copy the local package folder ${source}`, { cause: error });
+    } finally {
+        await afs.rm(temp, { recursive: true, force: true });
+    }
+};
+
+const localCacheKeyPart = (config: LocalPackageConfig & { path: string }, sourceHash: string): string =>
+    JSON.stringify({
         type: "local",
         name: config.name,
         version: config.version,
         path: config.path,
-        dependencies,
+        dependencies: config.dependencies ? [...config.dependencies].sort() : [],
         sourceHash,
     });
-};
 
 // An index that was built, what was said while it was built, and the cache key it is under.
 type Built = { record: ExtendedCache; said: ReportEntry[]; key: string };
@@ -331,17 +366,14 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         );
     }
     const getCacheKeyPackages = () => {
-        const localParts = Array.from(localPackages.values()).map((entry) => entry.cacheKeyPart);
+        const localParts = Array.from(localPackages.values()).map((entry) => {
+            if (!entry.read) {
+                throw new FcmError("CACHE_FAILED", `The local package ${entry.config.path} was not read by a build`);
+            }
+            return entry.read.cacheKeyPart;
+        });
         const archiveParts = Array.from(archives, ([path, { hash }]) => JSON.stringify({ type: "tgz", path, hash }));
         return [...packageSpecs, ...localParts, ...archiveParts];
-    };
-    const refreshLocalPackageCacheKeys = async (): Promise<void> => {
-        if (localPackages.size === 0) return;
-        await Promise.all(
-            Array.from(localPackages.values()).map(async (entry) => {
-                entry.cacheKeyPart = await createLocalCacheKeyPart(entry.config);
-            }),
-        );
     };
     const localPackageTargetPath = (packageName: PackageName, npmPackagePath: string): string => {
         const segments = packageName.startsWith("@") ? packageName.split("/") : [packageName];
@@ -442,13 +474,25 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const installConfiguredLocalPackages = async (npmPackagePath: string, report: PatchReportSink): Promise<void> => {
         const skipDependencyInstall = config.skipLocalDependencyInstall === true;
         for (const entry of localPackages.values()) {
-            await installLocalFolder(entry.config, npmPackagePath);
+            if (!entry.read) {
+                throw new FcmError("CACHE_FAILED", `The local package ${entry.config.path} was not read by a build`);
+            }
+            await installLocalFolder({ ...entry.config, path: entry.read.kept }, npmPackagePath);
             if (!skipDependencyInstall && entry.config.dependencies && entry.config.dependencies.length > 0) {
                 await installPackages(entry.config.dependencies, npmPackagePath, packageManager, registry, {
                     patches: effectivePatches.packageJson,
                     report,
                 });
             }
+        }
+    };
+
+    // A local folder is a folder someone edits: each build reads it again. It is copied, and the
+    // copy is what is hashed and what is installed — the key names the files of the index.
+    const readLocalPackages = async (): Promise<void> => {
+        for (const entry of localPackages.values()) {
+            const { hash, kept } = await keepLocal(workingDir, entry.config.path);
+            entry.read = { kept, cacheKeyPart: localCacheKeyPart(entry.config, hash) };
         }
     };
 
@@ -475,15 +519,21 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             if (isMissingFile(error)) return undefined;
             throw new FcmError("IO_FAILED", `Cannot read ${file}`, { cause: error });
         });
-    const installSources = (): Promise<string[]> =>
+    // The copy is named to the installer by its path from the folder it installs into: that
+    // path is the same whatever the working directory is called (a space in it, say).
+    const fromInstallFolder = (npmPackagePath: string, kept: string): string =>
+        Path.relative(npmPackagePath, kept).split(Path.sep).join("/");
+    const installSources = (npmPackagePath: string): Promise<string[]> =>
         Promise.all(
             packageSpecs.map(async (spec) => {
                 const archive = archives.get(spec);
                 if (!archive) return spec;
                 const kept = await readOrMissing(archive.kept);
-                if (kept && sha256(kept) === archive.hash) return archive.kept;
+                if (kept && sha256(kept) === archive.hash) return fromInstallFolder(npmPackagePath, archive.kept);
                 const live = await readOrMissing(spec);
-                if (live && sha256(live) === archive.hash) return keepArchive(workingDir, live, archive.hash);
+                if (live && sha256(live) === archive.hash) {
+                    return fromInstallFolder(npmPackagePath, await keepArchive(workingDir, live, archive.hash));
+                }
                 throw new FcmError(
                     "INSTALL_FAILED",
                     `The copy kept of the archive ${spec} is ${kept ? "changed" : "missing"} (${archive.kept}) and the file at the path is not those bytes: add the archive again`,
@@ -493,21 +543,26 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     // A path to an archive in the list of packages (Config.packages, addPackages) is an archive
     // added: named by its manifest, its bytes kept and part of the cache key. A folder, or a
-    // path with nothing at it, is left to the installer.
-    const adoptListedArchives = async (): Promise<void> => {
+    // path with nothing at it, is left to the installer. One named `again` (addPackages) is
+    // read again: replaced under its path, it is another package set.
+    const adoptListedArchives = async (again?: ReadonlySet<string>): Promise<void> => {
         for (const spec of packageSpecs) {
-            if (!isPathSpec(spec) || archives.has(spec)) continue;
-            const stat = await afs.stat(spec).catch((error: unknown) => {
-                if (isMissingFile(error)) return undefined;
-                throw new FcmError("IO_FAILED", `Cannot read ${spec}`, { cause: error });
-            });
-            if (!stat?.isFile()) continue;
+            if (!isPathSpec(spec)) continue;
+            const known = archives.has(spec);
+            if (known && !again?.has(spec)) continue;
+            const stat = known
+                ? undefined
+                : await afs.stat(spec).catch((error: unknown) => {
+                      if (isMissingFile(error)) return undefined;
+                      throw new FcmError("IO_FAILED", `Cannot read ${spec}`, { cause: error });
+                  });
+            // An archive already added and named again has to be there to be read.
+            if (!known && !stat?.isFile()) continue;
             const { id, hash, bytes } = await packageOfTgz(spec);
             pathPackageMeta.set(spec, id);
             archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
         }
     };
-
     const packageRefToPackageMeta = async () => {
         ensureInitialized();
         const { npmRootPackageJsonFile } = cacheRecordPaths(workingDir, packageManager, getCacheKeyPackages());
@@ -605,7 +660,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
 
         await adoptListedArchives();
-        await refreshLocalPackageCacheKeys();
+        await readLocalPackages();
         await ensureDir(workingDir);
         // dropCache: nothing kept on disk is loaded. Only a manager built from nothing removes
         // the records — under an index in place that would take away the files it reads; there
@@ -656,7 +711,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 next.referenceManager.set(id, metadata);
             });
         } else {
-            await installPackages(await installSources(), npmPackagePath, packageManager, registry, {
+            await installPackages(await installSources(npmPackagePath), npmPackagePath, packageManager, registry, {
                 patches: effectivePatches.packageJson,
                 report,
             });
@@ -777,14 +832,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         if (newPackages.length === 0) return packageRefToPackageMeta();
 
         const normalized = newPackages.map(normalizePackageSpec);
-        const packagesToAdd = normalized.filter((pkg) => !packageSpecs.includes(pkg));
-        if (packagesToAdd.length !== 0) {
-            packageSpecs.push(...packagesToAdd);
+        for (const pkg of normalized) {
+            if (!packageSpecs.includes(pkg)) packageSpecs.push(pkg);
         }
+        // An archive named again is read again, as addTgzPackage reads it.
+        await adoptListedArchives(new Set(normalized));
 
         if (!initialized) return initNow();
 
-        if (packagesToAdd.length > 0) await rebuildWithCurrentConfig();
+        // The same list and the same bytes build nothing (IN_PLACE).
+        await rebuildWithCurrentConfig();
         return packageRefToPackageMeta();
     };
 
@@ -1161,16 +1218,22 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             path: Path.resolve(config.path),
             ...(config.dependencies ? { dependencies: [...config.dependencies] } : {}),
         };
-        // Before the source is hashed: a missing folder is an install failure, not ENOENT.
+        // A dependency is installed by the package manager as it is named: a path there would be
+        // files nothing keeps and no key names.
+        const byPath = normalizedConfig.dependencies?.find((dependency) => isPathSpec(dependency.trim()));
+        if (byPath !== undefined) {
+            throw new FcmError(
+                "INVALID_PACKAGE_REF",
+                `A dependency of a local package is a package of the registry (name@version), not a path: ${byPath} — add an archive with addTgzPackage and a folder with addLocalPackage`,
+            );
+        }
+        // Before the folder is copied: a missing folder is an install failure, not ENOENT.
         if (!(await fileExists(normalizedConfig.path))) {
             throw new FcmError("INSTALL_FAILED", `Local package folder not found: ${normalizedConfig.path}`);
         }
 
-        const cacheKeyPart = await createLocalCacheKeyPart(normalizedConfig);
-        const entry: LocalPackageEntry = {
-            config: normalizedConfig,
-            cacheKeyPart,
-        };
+        // The build reads the folder: copies it, and installs the copy.
+        const entry: LocalPackageEntry = { config: normalizedConfig };
 
         localPackages.set(normalizedConfig.path, entry);
         pathPackageMeta.set(normalizedConfig.path, {

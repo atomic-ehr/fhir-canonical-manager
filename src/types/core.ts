@@ -207,7 +207,7 @@ export interface LocalPackageConfig {
     version: PackageVersion;
     /** Absolute path to the local package folder */
     path: string;
-    /** Dependencies to install from registry */
+    /** Dependencies to install from the registry (`name@version`). A path is refused: add an archive with `addTgzPackage`, a folder with `addLocalPackage`. */
     dependencies?: string[];
 }
 
