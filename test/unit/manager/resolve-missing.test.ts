@@ -4,43 +4,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { CanonicalManager } from "../../../src";
+import { tarOf } from "../../utils";
 
 // No network: the catalog and the .tgz come from a fetch written here; the package is
 // installed from the downloaded file by the package manager, as addTgzPackage does.
 
 const CATALOG = "https://catalog.test/packages";
 const PROFILE = "http://example.org/fhir/StructureDefinition/FetchedProfile";
-
-const tarOf = (files: Record<string, string>): Uint8Array => {
-    const blocks: Uint8Array[] = [];
-    const enc = new TextEncoder();
-    for (const [name, text] of Object.entries(files)) {
-        const data = enc.encode(text);
-        const header = new Uint8Array(512);
-        header.set(enc.encode(name), 0);
-        header.set(enc.encode("0000644\0"), 100);
-        header.set(enc.encode("0000000\0"), 108);
-        header.set(enc.encode("0000000\0"), 116);
-        header.set(enc.encode(`${data.length.toString(8).padStart(11, "0")}\0`), 124);
-        header.set(enc.encode("00000000000\0"), 136);
-        header.set(enc.encode("        "), 148);
-        header[156] = "0".charCodeAt(0);
-        header.set(enc.encode("ustar\0"), 257);
-        header.set(enc.encode("00"), 263);
-        let sum = 0;
-        for (const b of header) sum += b;
-        header.set(enc.encode(`${sum.toString(8).padStart(6, "0")}\0 `), 148);
-        blocks.push(header, data, new Uint8Array((512 - (data.length % 512)) % 512));
-    }
-    blocks.push(new Uint8Array(1024));
-    const out = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
-    let at = 0;
-    for (const b of blocks) {
-        out.set(b, at);
-        at += b.length;
-    }
-    return out;
-};
 
 const packageTgz = (name: string, version: string, url: string, fhirVersions = ["4.0.1"]): Uint8Array =>
     gzipSync(

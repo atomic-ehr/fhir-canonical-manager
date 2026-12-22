@@ -252,7 +252,7 @@ describe("Scanner Module", () => {
                 version: "1.0.0",
             };
 
-            await processIndex(packagePath, packageJson, cache);
+            await processIndex(packagePath, packageJson, cache, () => {});
 
             // Check cache entries
             expect(cache.entries["http://hl7.org/fhir/StructureDefinition/Patient"]).toHaveLength(1);
@@ -286,7 +286,7 @@ describe("Scanner Module", () => {
                 version: "1.0.0",
             };
 
-            await processIndex(packagePath, packageJson, cache);
+            await processIndex(packagePath, packageJson, cache, () => {});
 
             expect(Object.keys(cache.entries)).toHaveLength(0);
             expect(cache.referenceManager.size()).toBe(0);
@@ -303,7 +303,7 @@ describe("Scanner Module", () => {
             };
 
             // Should not throw
-            await processIndex(packagePath, packageJson, cache);
+            await processIndex(packagePath, packageJson, cache, () => {});
 
             expect(Object.keys(cache.entries)).toHaveLength(0);
         });

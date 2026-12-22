@@ -36,10 +36,15 @@ fcm init [packages...] [options]
 | `--registry <url>` | Custom NPM registry URL |
 
 #### Behavior
-1. Creates/updates `package.json` with `fcm` configuration
-2. Installs specified packages from registry
-3. Builds package index
-4. Creates `.fcm/cache/` directory
+1. Reads `package.json` of the current folder. None — a minimal one is made. One that is there and
+   cannot be read, or is not a JSON object, is an error: it is never replaced.
+2. The list is the `fcm.packages` of the file, in its order, then the packages named on the command
+   line that are new.
+3. The manager installs and indexes the list — the same way a program gets it (`registry`,
+   `packageManager` of the `fcm` section), into its own folder under the current one. Nothing is
+   added to `node_modules` or `dependencies` of the project.
+4. Only then `package.json` is written. Packages that do not install leave it as it was, and the
+   error is the error of the install.
 
 #### Examples
 ```bash
@@ -224,6 +229,13 @@ fcm resolve http://hl7.org/fhir/StructureDefinition/Patient --fields resourceTyp
 fcm resolve http://hl7.org/fhir/ValueSet/administrative-gender
 ```
 
+#### Errors
+- `Resource not found: <url>` — no package has the url (`NOT_FOUND`).
+- A url that is there but not in the version or package asked for prints the message of the manager
+  (`NO_MATCH`).
+- Any other error — a resource file that cannot be read, a question with more than one answer — is
+  printed with its own message. It is not reported as "not found".
+
 #### Output
 Returns the full JSON resource or selected fields:
 ```json
@@ -295,8 +307,10 @@ if (!packageJson?.fcm?.packages) {
 
 ## File System Usage
 
-The CLI creates and manages these directories:
-- `.fcm/cache/` - Cache storage
-- `node_modules/` - Installed FHIR packages
-- `package.json` - Project configuration
-- `package-lock.json` or `bun.lock` - Lock file for dependencies
+The CLI reads and writes:
+- `package.json` - the `fcm` section: `packages`, `registry`, `packageManager`
+- `<cache key>/` - one folder per list of packages and settings: `index.json` and `node/` (where the
+  package manager installs, with its lock file)
+- `archives/`, `locals/` - the bytes of the archives and local folders that were added
+
+See "Directory Structure" in the README.

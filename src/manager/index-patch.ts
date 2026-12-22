@@ -6,7 +6,7 @@
  * closures whose captured options are not recoverable for hashing.
  */
 
-import type { ExtendedCache } from "../cache.js";
+import { bare, type ExtendedCache } from "../cache.js";
 import { applyPatches } from "../patches.js";
 import type { EntryPatch, IndexEntry, PackageId, PatchReportSink, ReferenceMetadata } from "../types/index.js";
 
@@ -30,9 +30,9 @@ export const applyIndexEntryPatches = (
     if (!handlers?.length) return;
 
     // `getAllReferences` returns the manager's own record and `clear()` empties it in place.
-    const priorMetadata = { ...cache.referenceManager.getAllReferences() };
+    const priorMetadata = bare(cache.referenceManager.getAllReferences());
 
-    const entries: Record<string, IndexEntry[]> = {};
+    const entries: Record<string, IndexEntry[]> = bare();
     const survivors: [string, ReferenceMetadata][] = [];
 
     // Re-pushed in read order, so an unchanged index rebuilds identically — `resolveEntry`

@@ -35,6 +35,7 @@ export type IndexLoadResult = { ok: true; count: number } | { ok: false; reason:
  */
 export const collectFromIndex = async (
     basePath: string,
+    report: PatchReportSink,
 ): Promise<{ result: IndexLoadResult; entries: CollectedEntry[] } | undefined> => {
     const indexPath = path.join(basePath, ".index.json");
 
@@ -67,7 +68,7 @@ export const collectFromIndex = async (
             // An index need not say the version (it is optional there): the resource does. Left
             // out, the version of the package would stand for it (pick.ts, versionOf) and the
             // resource would answer for a version it is not.
-            version: file.version ?? (await versionIn(filePath)),
+            version: file.version ?? (await versionIn(filePath, report)),
             kind: file.kind,
             type: file.type,
             indexVersion: index["index-version"],
@@ -78,14 +79,26 @@ export const collectFromIndex = async (
     return { result: { ok: true, count: entries.length }, entries };
 };
 
-// The version a resource file says, when the index does not. A file that cannot be read or is
-// not JSON says none here: the index stands, and reading the resource is where it fails
-// (READ_FAILED) — as it did before the file was looked into.
-const versionIn = async (filePath: string): Promise<string | undefined> => {
+// The version a resource file says, when the index does not. A file that cannot be read is an
+// error (IO_FAILED): what it says is not known, and an index built without it would be kept. A
+// file that is not JSON says no version — the entry of the index stands, reading the resource
+// fails (READ_FAILED), and the report says which file it was (`kind: "skipped"`).
+const versionIn = async (filePath: string, report: PatchReportSink): Promise<string | undefined> => {
+    let text: string;
     try {
-        const version = (JSON.parse(await fs.readFile(filePath, "utf-8")) as { version?: unknown } | null)?.version;
+        text = await fs.readFile(filePath, "utf-8");
+    } catch (error) {
+        throw new FcmError("IO_FAILED", `Cannot read ${filePath}`, { cause: error });
+    }
+    try {
+        const version = (JSON.parse(text) as { version?: unknown } | null)?.version;
         return typeof version === "string" ? version : undefined;
-    } catch {
+    } catch (error) {
+        report({
+            kind: "skipped",
+            file: filePath,
+            reason: `not JSON, its version is not known: ${error instanceof Error ? error.message : String(error)}`,
+        });
         return undefined;
     }
 };
@@ -186,8 +199,13 @@ export const commitEntries = (cache: ExtendedCache, packageJson: PackageJson, en
  * Committing wrapper over `collectFromIndex` — reads the index and commits its entries,
  * warning on partial corruption (files referenced but missing on disk).
  */
-export const processIndex = async (basePath: string, packageJson: PackageJson, cache: ExtendedCache): Promise<void> => {
-    const indexed = await collectFromIndex(basePath);
+export const processIndex = async (
+    basePath: string,
+    packageJson: PackageJson,
+    cache: ExtendedCache,
+    report: PatchReportSink,
+): Promise<void> => {
+    const indexed = await collectFromIndex(basePath, report);
     if (!indexed) return;
     const { result, entries } = indexed;
     commitEntries(cache, packageJson, entries);

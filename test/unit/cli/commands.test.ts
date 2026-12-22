@@ -1,0 +1,221 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { gzipSync } from "node:zlib";
+import { isFcmError } from "../../../src";
+import { loadPackageJson, readVersion } from "../../../src/cli/index";
+import { initCommand } from "../../../src/cli/init";
+import { resolveCommand } from "../../../src/cli/resolve";
+import { catchConsole, changeWorkDir, tarOf } from "../../utils";
+
+// The commands of the CLI say what went wrong (FHIR-110, 49): nothing is made up, nothing
+// that could not be read is written over, "not found" is said only when that is the error.
+// No network: the packages are archives written here.
+
+const root = path.join(process.cwd(), "tmp", "cli-command-tests");
+let n = 0;
+const dir = () => path.join(root, `wd-${++n}`);
+const U = "http://example.org/fhir/StructureDefinition/CliProfile";
+const FILE = "StructureDefinition-CliProfile.json";
+
+const archive = (file: string, manifest = true, name = "cli.pkg"): void => {
+    fs.writeFileSync(
+        file,
+        gzipSync(
+            tarOf({
+                ...(manifest ? { "package/package.json": JSON.stringify({ name, version: "1.0.0" }) } : {}),
+                "package/.index.json": JSON.stringify({
+                    "index-version": 1,
+                    files: [
+                        {
+                            filename: FILE,
+                            resourceType: "StructureDefinition",
+                            id: "CliProfile",
+                            url: U,
+                            version: "1.0.0",
+                        },
+                    ],
+                }),
+                [`package/${FILE}`]: JSON.stringify({
+                    resourceType: "StructureDefinition",
+                    id: "CliProfile",
+                    url: U,
+                    version: "1.0.0",
+                    title: "from the archive",
+                }),
+            }),
+        ),
+    );
+};
+
+// The error a command threw, with what it printed.
+const failing = async (action: () => Promise<void>): Promise<{ error: unknown; said: string[] }> => {
+    let error: unknown;
+    const said = await catchConsole(async () => {
+        try {
+            await action();
+        } catch (e) {
+            error = e;
+        }
+    });
+    return { error, said };
+};
+
+const filesNamed = (folder: string, name: string): string[] =>
+    fs
+        .readdirSync(folder, { recursive: true, encoding: "utf8" })
+        .filter((file) => path.basename(file) === name)
+        .map((file) => path.join(folder, file));
+
+afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("fcm --version", () => {
+    test("the version is the one the package.json of fcm says", () => {
+        const own = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf-8"));
+        expect(readVersion()).toBe(own.version);
+    });
+
+    test("a package.json that cannot be read, or names no version, is an error — no version is made up", async () => {
+        await changeWorkDir(dir(), async () => {
+            expect(() => readVersion(path.resolve("absent.json"))).toThrow("Cannot read the version of fcm");
+            fs.writeFileSync("broken.json", "{");
+            expect(() => readVersion(path.resolve("broken.json"))).toThrow("Cannot read the version of fcm");
+            fs.writeFileSync("nameless.json", JSON.stringify({ name: "x" }));
+            expect(() => readVersion(path.resolve("nameless.json"))).toThrow("names no version");
+        });
+    });
+});
+
+describe("the package.json of the project", () => {
+    test("none is null; one that is not JSON, not an object, or cannot be read is an error", async () => {
+        await changeWorkDir(dir(), async () => {
+            expect(await loadPackageJson()).toBeNull();
+
+            fs.writeFileSync("package.json", '{ "name": "mine", ');
+            await expect(loadPackageJson()).rejects.toThrow("is not JSON");
+
+            fs.writeFileSync("package.json", "[1, 2]");
+            await expect(loadPackageJson()).rejects.toThrow("is not a JSON object");
+
+            fs.rmSync("package.json");
+            fs.mkdirSync("package.json");
+            await expect(loadPackageJson()).rejects.toThrow("Cannot read");
+        });
+    });
+});
+
+describe("fcm init", () => {
+    test("a package.json that is not JSON is an error and is left as it is", async () => {
+        await changeWorkDir(dir(), async () => {
+            const broken = '{ "name": "mine", "scripts": { "build": "tsc" }, ';
+            fs.writeFileSync("package.json", broken);
+            archive("a.tgz");
+
+            const { error } = await failing(() => initCommand(["./a.tgz"]));
+
+            expect(String((error as Error)?.message)).toContain("is not JSON");
+            expect(fs.readFileSync("package.json", "utf-8")).toBe(broken);
+        });
+    }, 60_000);
+
+    test("the manager installs the packages: the list is written, nothing is put into node_modules of the project", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+
+            const said = await catchConsole(() => initCommand(["./a.tgz"]));
+
+            const written = JSON.parse(fs.readFileSync("package.json", "utf-8"));
+            expect(written.fcm.packages).toEqual(["./a.tgz"]);
+            expect(typeof written.fcm.registry).toBe("string");
+            expect(written.dependencies).toBeUndefined();
+            expect(fs.existsSync("node_modules")).toBe(false);
+            expect(said).toContain("Created package.json");
+            expect(said).toContain("  cli.pkg@1.0.0");
+        });
+    }, 60_000);
+
+    test("the list of the file stays first and in its order; the fields of the file are kept", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            fs.writeFileSync(
+                "package.json",
+                JSON.stringify({
+                    name: "mine",
+                    scripts: { build: "tsc" },
+                    fcm: { packages: ["./a.tgz"], registry: "https://r.test/" },
+                }),
+            );
+
+            const said = await catchConsole(() => initCommand([]));
+
+            const written = JSON.parse(fs.readFileSync("package.json", "utf-8"));
+            expect(written.name).toBe("mine");
+            expect(written.scripts).toEqual({ build: "tsc" });
+            expect(written.fcm).toEqual({ packages: ["./a.tgz"], registry: "https://r.test/" });
+            expect(said).not.toContain("Created package.json");
+        });
+    }, 60_000);
+
+    test("what is new comes after the list of the file: the order of the list is the order of the manager", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("z.tgz", true, "cli.z");
+            archive("a.tgz", true, "cli.a");
+            fs.writeFileSync("package.json", JSON.stringify({ name: "mine", fcm: { packages: ["./z.tgz"] } }));
+
+            await catchConsole(() => initCommand(["./a.tgz", "./z.tgz"]));
+
+            const written = JSON.parse(fs.readFileSync("package.json", "utf-8"));
+            expect(written.fcm.packages).toEqual(["./z.tgz", "./a.tgz"]);
+        });
+    }, 60_000);
+
+    test("packages that do not install: the error is the error of the install and no package.json is written", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("nameless.tgz", false);
+
+            const { error } = await failing(() => initCommand(["./nameless.tgz"]));
+
+            expect(isFcmError(error, "INSTALL_FAILED")).toBe(true);
+            expect(fs.existsSync("package.json")).toBe(false);
+        });
+    }, 60_000);
+
+    test("packages that do not install leave the package.json that was there as it was", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("nameless.tgz", false);
+            const before = JSON.stringify({ name: "mine", fcm: { packages: [] } });
+            fs.writeFileSync("package.json", before);
+
+            const { error } = await failing(() => initCommand(["./nameless.tgz"]));
+
+            expect(isFcmError(error, "INSTALL_FAILED")).toBe(true);
+            expect(fs.readFileSync("package.json", "utf-8")).toBe(before);
+        });
+    }, 60_000);
+});
+
+describe("fcm resolve", () => {
+    test("not found is said for a url that is not there — and only for it", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            await catchConsole(() => initCommand(["./a.tgz"]));
+
+            const found = await catchConsole(() => resolveCommand([U, "--fields", "title"]));
+            expect(JSON.parse(found.join("\n"))).toEqual({ title: "from the archive" });
+
+            const absent = await failing(() => resolveCommand([`${U}-absent`]));
+            expect(isFcmError(absent.error, "NOT_FOUND")).toBe(true);
+            expect(absent.said).toEqual([`ERROR: Error: Resource not found: ${U}-absent`]);
+
+            // The url is there, the file of the resource is broken: an error of its own.
+            const [file] = filesNamed(process.cwd(), FILE).filter((at) => at.includes("node_modules"));
+            expect(file).toBeDefined();
+            fs.writeFileSync(String(file), "{");
+            const broken = await failing(() => resolveCommand([U]));
+            expect(isFcmError(broken.error, "READ_FAILED")).toBe(true);
+            expect(broken.said.join("\n")).not.toContain("not found");
+        });
+    }, 60_000);
+});

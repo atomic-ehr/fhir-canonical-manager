@@ -7,6 +7,7 @@ import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
+    bare,
     cacheRecordPaths,
     calculatePackageLockHash,
     createCacheRecord,
@@ -432,9 +433,6 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     let reportEntries: ReportEntry[] = [];
     // The cache key of the index in place: its list of packages and their bytes.
     let keyInPlace: string | undefined;
-    const reportSink: PatchReportSink = (entry) => {
-        reportEntries.push(entry);
-    };
     // What resolveMissing installed: kept across rebuilds (a new index has a new report).
     const fetchedEntries: ReportEntry[] = [];
     const failedFetch = (url: string, pkg: { name: string; version: string } | undefined, reason: string): void => {
@@ -705,8 +703,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
         const next = createCacheRecord();
         if (isCacheValid && cachedData) {
-            next.entries = cachedData.entries;
-            next.packages = cachedData.packages;
+            next.entries = bare(cachedData.entries);
+            next.packages = bare(cachedData.packages);
             Object.entries(cachedData.references).forEach(([id, metadata]) => {
                 next.referenceManager.set(id, metadata);
             });
@@ -922,7 +920,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             const record = cache;
             const report = reportEntries;
             const settledChoice = await settleChoice(canonicalUrl, options, found, choiceSettings, (entry) =>
-                contentIn(record, entry),
+                contentIn(record, entry, report),
             );
             for (const entry of settledChoice.said) sayOnce(report, entry);
             return entryCopy(settledChoice.entry);
@@ -948,7 +946,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // The resource of an entry as its package holds it, patches applied. Nothing of the index
     // is written over it: its id is the id of the resource, and two packages that hold the
     // same resource hold the same JSON.
-    const contentIn = async (record: ExtendedCache, reference: Reference): Promise<Resource> => {
+    // `said` is the report of that index: what a patch says of the resource is said there, not
+    // in the report of an index put while the file was read.
+    const contentIn = async (record: ExtendedCache, reference: Reference, said: ReportEntry[]): Promise<Resource> => {
         const metadata = record.referenceManager.get(reference.id);
         if (!metadata) throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${reference.id}`);
         let parsed: Resource;
@@ -968,7 +968,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         const pkg = { name: metadata.packageName, version: metadata.packageVersion };
         let patched: Resource | null;
         try {
-            patched = applyPatches(effectivePatches.fhirResource, pkg, parsed, reportSink);
+            patched = applyPatches(effectivePatches.fhirResource, pkg, parsed, (entry) => {
+                said.push(entry);
+            });
         } catch (err) {
             throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
         }
@@ -978,7 +980,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const read = async (reference: Reference): Promise<Resource> => {
         await settled();
         ensureInitialized();
-        return contentIn(cache, reference);
+        return contentIn(cache, reference, reportEntries);
     };
 
     type EntryFilter = { kind?: string; url?: string; type?: string; version?: string; package?: PackageId };

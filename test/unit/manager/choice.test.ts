@@ -256,6 +256,93 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
         await m.destroy();
     });
 
+    test("a file the index lists without a version and that is not JSON: said in the report, and reading it fails", async () => {
+        const broken = await pkg("bad.json", [], { version: "9.0.0", indexed: false });
+        const file = path.join(broken.path, "StructureDefinition-Chosen.json");
+        await fs.writeFile(file, "{");
+        const m = await managerOf([broken]);
+        // The entry of the index stands — the index is what names the resources of a package.
+        const entry = await m.resolveEntry(U);
+        expect(entry.package?.name).toBe("bad.json");
+        // What is wrong with it is not a silent miss: the report names the file.
+        const skipped = m.report().filter((e) => e.kind === "skipped");
+        expect(skipped).toHaveLength(1);
+        expect(skipped[0]).toMatchObject({ kind: "skipped" });
+        expect((skipped[0] as { file: string }).file).toEndWith("StructureDefinition-Chosen.json");
+        expect((skipped[0] as { reason: string }).reason).toContain("not JSON");
+        expect(isFcmError(await caught(m.read(entry)), "READ_FAILED")).toBe(true);
+        await m.destroy();
+    });
+
+    test("a file the index lists without a version and that cannot be read is an error of the build, not a version of the package", async () => {
+        const unreadable = await pkg("bad.io", [], { version: "9.0.0", indexed: false });
+        const file = path.join(unreadable.path, "StructureDefinition-Chosen.json");
+        // There, and not a file that can be read: a folder of that name.
+        await fs.rm(file);
+        await fs.mkdir(file);
+        const m = CanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
+        // Adding a package builds the index: that is where the file is looked into.
+        const failed = await caught(m.addLocalPackage(unreadable));
+        expect(failed).toBeInstanceOf(Error);
+        const chain: string[] = [];
+        for (let e = failed as { code?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+            if (e.code) chain.push(e.code);
+        }
+        expect(chain).toContain("IO_FAILED");
+        await m.destroy();
+    });
+
+    test("a name every object has is a name like any other: constructor, __proto__, toString", async () => {
+        const workingDir = dir();
+        const held = await pkg("names.held", [], { version: "1.0.0" });
+        const ask = async (m: ReturnType<typeof CanonicalManager>) => {
+            for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+                // A package of that name is not held: the reference is answered from what is loaded.
+                const entry = await m.resolveEntry(U, { sourceContext: { package: { name, version: "1" } } });
+                expect(entry.package?.name).toBe("names.held");
+                // A url of that name is a url nothing has.
+                expect(isFcmError(await caught(m.resolveEntry(name)), "NOT_FOUND")).toBe(true);
+                expect(await m.searchEntries({ url: name })).toEqual([]);
+                expect(isFcmError(await caught(m.packageJson(name)), "PACKAGE_NOT_FOUND")).toBe(true);
+            }
+        };
+        const cold = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        await cold.addLocalPackage(held);
+        await cold.init();
+        await ask(cold);
+        await cold.destroy();
+        // The same over the record read back from the disk.
+        const warm = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        await warm.addLocalPackage(held);
+        await warm.init();
+        await ask(warm);
+        await warm.destroy();
+    });
+
+    test("what a patch of a resource says is in the report of the manager", async () => {
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            skipLocalDependencyInstall: true,
+            patches: {
+                fhirResource: [
+                    (_pkg, resource, report) => {
+                        report({ kind: "deprecation", message: `read ${String(resource.url)}` });
+                        return undefined;
+                    },
+                ],
+            },
+        });
+        await m.addLocalPackage(await pkg("said.a", [], { version: "1.0.0" }));
+        await m.init();
+        const said = () => m.report().filter((e) => e.kind === "deprecation");
+        expect(said()).toEqual([]);
+
+        await m.read(await m.resolveEntry(U));
+        expect(said()).toEqual([{ kind: "deprecation", message: `read ${U}` }]);
+        await m.destroy();
+    });
+
     test("a misspelt choice is INVALID_CONFIG when the manager is made", () => {
         expect(() =>
             CanonicalManager({ packages: [], workingDir: dir(), choice: { several: "first" as never } }),

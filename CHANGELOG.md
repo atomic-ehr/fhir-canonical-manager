@@ -72,6 +72,27 @@ Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong i
   - A package reference: a scope may have dots (`@my.org/pkg`), a version build metadata
     (`1.0.0+build.5`); a range (`name@^1`) is refused by name. Versions with numbers longer than a
     double are compared exactly.
+- **After the second review** (cgnq):
+  - A file the index lists without a version and that cannot be read is an error of the build
+    (`IO_FAILED`) — before, it silently took the version of its package, and that was kept in the
+    cache. One that is not JSON has no version, stays listed, and is said in `report()`
+    (`kind: "skipped"`).
+  - A package or a url named like something every object has (`constructor`, `__proto__`,
+    `toString`) is a name like any other — asking in its context no longer throws a `TypeError`.
+  - What a patch of a resource says goes to the report of the index the resource was read from.
+- **The CLI says what went wrong** — **breaking** for `fcm init`:
+  - `fcm init` installs through the manager — the same way a program gets its packages (`registry`,
+    `packageManager`), into the folder of the manager. Before, it also ran `npm install <package>`
+    as a shell line in the project — a second install, whatever the package manager, with the
+    package name unescaped. Nothing is added to `node_modules` or `dependencies` of the project now.
+  - `package.json` is written only when the packages installed. One that is there and is not JSON
+    (or cannot be read) is an error — before, it was taken for "none" and a new one was written
+    over it. This holds for every command.
+  - The list keeps the order of the file; what is new comes after.
+  - `fcm resolve` says "not found" only for a url that is not there; any other error (a file that
+    cannot be read, an ambiguous question) is printed with its own message.
+  - `fcm --version` is the version of the package; a package.json of fcm that cannot be read is an
+    error — before, the answer was a made-up `0.0.3`.
 
 ## 0.0.38
 

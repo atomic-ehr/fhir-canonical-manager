@@ -92,6 +92,11 @@ fcm init hl7.fhir.r4.core --registry https://packages.simplifier.net
 fcm init
 ```
 
+The packages are installed and indexed by the manager, the way a program gets them — into the folder
+of the manager (see "Directory Structure"), with the `registry` and `packageManager` of the `fcm`
+section; nothing is added to `node_modules` or `dependencies` of the project. The `package.json` is
+written only when that worked. One that is there and is not JSON is an error, never replaced.
+
 Configuration is stored in `package.json`:
 ```json
 {
@@ -274,11 +279,11 @@ fcm search --type ValueSet --json > valuesets.json
 The manager automatically handles FHIR package installation:
 
 1. Creates a working directory if it doesn't exist
-2. Initializes a `package.json` for dependency management
-3. Installs specified FHIR packages using npm
-4. Scans packages for `.index.json` files
-5. Builds an in-memory index of all resources
-6. Persists cache to `.fcm/cache/index.json`
+2. Installs the listed FHIR packages with the package manager (`bun` or `npm`) into a folder of its
+   own under the working directory — one folder per list of packages and settings (the cache key)
+3. Scans packages for `.index.json` files
+4. Builds an in-memory index of all resources
+5. Persists the index beside the installed packages (see "Directory Structure")
 
 ### Resource Resolution
 
@@ -506,7 +511,6 @@ await manager.resolveEntry(
 
 Initializes the manager. This method:
 - Ensures working directory exists
-- Creates `.fcm/cache` directory
 - Checks for existing cache
 - If no cache: installs packages and builds index
 - If cache exists: loads from disk (fast startup)
@@ -1129,21 +1133,25 @@ Returns full IndexEntry objects as JSON array.
 
 ## Directory Structure
 
-After initialization, your working directory will contain:
+After initialization, the working directory contains:
 
 ```
 workingDir/
-├── package.json          # NPM package file
-├── node_modules/         # Installed FHIR packages
-│   ├── hl7.fhir.r4.core/
-│   │   ├── package.json
-│   │   ├── .index.json   # FHIR resource index
-│   │   └── *.json        # FHIR resources
-│   └── .../
-└── .fcm/
-    └── cache/
-        └── index.json    # Cached index for fast startup
+├── <cache key>/              # one per list of packages and settings (a sha256)
+│   ├── index.json            # the index, kept for a fast start
+│   └── node/                 # where the package manager installs
+│       ├── package.json
+│       └── node_modules/
+│           └── hl7.fhir.r4.core/
+│               ├── package.json
+│               ├── .index.json   # FHIR resource index
+│               └── *.json        # FHIR resources
+├── archives/<sha256>.tgz     # the bytes of every archive that was added
+└── locals/<sha256>/          # the files of every local folder that was added
 ```
+
+Nothing is installed into `node_modules` of your project, and none of these folders is edited by
+hand: `flushCache()` and `init()` rebuild them.
 
 ## Cache Format
 
@@ -1291,7 +1299,8 @@ async function analyzeValueSetDependencies(manager: CanonicalManager) {
 
 - **First run**: Slower due to package installation and index building
 - **Subsequent runs**: Fast startup by loading from disk cache
-- **Cache invalidation**: Delete `.fcm/cache` to force rebuild
+- **Cache invalidation**: `flushCache()` forgets the records on disk; the next `init()` installs and
+  builds again
 
 ### Memory Usage
 

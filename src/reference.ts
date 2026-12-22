@@ -32,8 +32,9 @@ export interface ReferenceManager extends ReferenceStore {
  * Create a reference manager instance
  */
 export const createReferenceManager = (): ReferenceManager => {
-    const references: Record<string, ReferenceMetadata> = {};
-    const urlToIds: Record<string, string[]> = {};
+    // Keyed by ids and by urls of packages: nothing is inherited (see `bare` in cache.ts).
+    const references: Record<string, ReferenceMetadata> = Object.create(null);
+    const urlToIds: Record<string, string[]> = Object.create(null);
 
     const set = (id: string, metadata: ReferenceMetadata): void => {
         references[id] = metadata;

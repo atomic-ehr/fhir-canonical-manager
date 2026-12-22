@@ -102,7 +102,11 @@ export type ReportEntry =
     | { kind: "exclusion"; package: PackageId; url: string; reason: string }
     | { kind: "deprecation"; message: string }
     | { kind: "fetched"; url: string; package: PackageId; from: "catalog" }
-    /** A file of a package that is not read as a resource: not JSON, or not readable. */
+    /**
+     * A file of a package that is not read as a resource: not JSON, or not readable. In a folder
+     * that is scanned it is left out; a file its index lists stays listed — without the version
+     * the index does not say — and reading it fails.
+     */
     | { kind: "skipped"; file: string; reason: string }
     /**
      * A url was answered from outside its context: the package of the reference is known, and

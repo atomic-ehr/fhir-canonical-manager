@@ -1,42 +1,28 @@
-import { exec } from "node:child_process";
 import * as path from "node:path";
-import { promisify } from "node:util";
 import { DEFAULT_REGISTRY } from "../constants.js";
 import { CanonicalManager } from "../index.js";
-import { loadPackageJson, parseArgs, savePackageJson } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./index.js";
 
-const execAsync = promisify(exec);
+const withSlash = (registry: string): string => (registry.endsWith("/") ? registry : `${registry}/`);
 
+/**
+ * `fcm init [packages...] [--registry url]`: the packages are installed and indexed by the
+ * manager — the same way a program gets them (`Config.packages`, `registry`, `packageManager`
+ * of the `fcm` section), into the folder of the manager, not into `node_modules` of the
+ * project. The package.json is written only when that worked: a list that does not install
+ * is not left behind. A package.json that is there and cannot be read is an error
+ * (`loadPackageJson`), never replaced.
+ */
 export async function initCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
-    const packages = positional;
-    const registry = options.registry as string | undefined;
+    const registry = typeof options.registry === "string" ? options.registry : undefined;
 
-    // Load or create package.json
-    let packageJson = await loadPackageJson();
-    const isNewPackageJson = !packageJson;
+    const existing = await loadPackageJson();
+    const packageJson = existing ?? { name: path.basename(process.cwd()), version: "1.0.0", type: "module" };
+    const fcm = { ...(packageJson.fcm ?? {}) };
+    const listed: string[] = Array.isArray(fcm.packages) ? fcm.packages : [];
 
-    if (!packageJson) {
-        // Create minimal package.json
-        packageJson = {
-            name: path.basename(process.cwd()),
-            version: "1.0.0",
-            type: "module",
-        };
-    }
-
-    // Initialize fcm config
-    if (!packageJson.fcm) {
-        packageJson.fcm = {
-            packages: [],
-            registry: registry ? (registry.endsWith("/") ? registry : `${registry}/`) : DEFAULT_REGISTRY,
-        };
-    }
-
-    // If no packages specified, use packages from config
-    const packagesToInstall = packages.length > 0 ? packages : packageJson.fcm.packages;
-
-    if (packagesToInstall.length === 0) {
+    if (positional.length === 0 && listed.length === 0) {
         console.error("Error: No packages specified");
         console.error("Usage: fcm init [packages...]");
         console.error("Example: fcm init hl7.fhir.r4.core hl7.fhir.us.core@5.0.1");
@@ -46,68 +32,31 @@ export async function initCommand(args: string[]): Promise<void> {
         process.exit(1);
     }
 
-    // Update fcm packages list (merge with existing)
-    const existingPackages = new Set(packageJson.fcm.packages);
-    packagesToInstall.forEach((pkg: string) => {
-        existingPackages.add(pkg);
-    });
-    packageJson.fcm.packages = Array.from(existingPackages);
+    // The list of the file first, in its order, then what is new: the order is the order of
+    // the manager (the cache key, a tie between two packages).
+    fcm.packages = [...new Set([...listed, ...positional])];
+    if (registry) fcm.registry = withSlash(registry);
+    else if (fcm.registry === undefined) fcm.registry = DEFAULT_REGISTRY;
+    const next = { ...packageJson, fcm };
 
-    // Update registry if provided, ensuring it ends with /
-    if (registry) {
-        packageJson.fcm.registry = registry.endsWith("/") ? registry : `${registry}/`;
+    console.log("Installing FHIR packages and building the index...");
+    const manager = CanonicalManager(getConfigFromPackageJson(next) as any);
+    let installed: { name: string; version: string }[];
+    try {
+        await manager.init();
+        installed = await manager.packages();
+    } finally {
+        await manager.destroy();
     }
 
-    // Initialize dependencies if not present
-    if (!packageJson.dependencies) {
-        packageJson.dependencies = {};
-    }
-
-    // Save package.json
-    await savePackageJson(packageJson);
-
-    if (isNewPackageJson) {
+    await savePackageJson(next);
+    if (!existing) {
         console.log("Created package.json");
     }
 
-    // Install packages using npm
-    console.log("Installing FHIR packages...");
-
-    for (const pkg of packagesToInstall) {
-        console.log(`Installing ${pkg}...`);
-        try {
-            const command = packageJson.fcm.registry
-                ? `npm install ${pkg} --registry ${packageJson.fcm.registry}`
-                : `npm install ${pkg}`;
-
-            await execAsync(command, {
-                cwd: process.cwd(),
-                maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-            });
-        } catch (error) {
-            console.error(`Failed to install ${pkg}`);
-            throw error;
-        }
-    }
-
-    // Initialize CanonicalManager to build cache
-    console.log("Building package index...");
-    console.log("Registry", packageJson?.fcm?.registry);
-    const manager = CanonicalManager({
-        packages: packageJson.fcm.packages,
-        workingDir: process.cwd(),
-        registry: packageJson.fcm.registry,
-    });
-
-    await manager.init();
-
-    // Show summary
-    const installedPackages = await manager.packages();
     console.log("\nInstalled packages:");
-    installedPackages.forEach((pkg) => {
+    for (const pkg of installed) {
         console.log(`  ${pkg.name}@${pkg.version}`);
-    });
-
-    await manager.destroy();
+    }
     console.log("\nInitialization complete!");
 }

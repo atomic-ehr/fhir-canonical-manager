@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMissingFile } from "../errors.js";
 import type { Config } from "../index.js";
 
 // Command handlers
@@ -12,18 +13,25 @@ import { resolveCommand } from "./resolve.js";
 import { searchCommand } from "./search.js";
 import { searchParamCommand } from "./searchparam.js";
 
-// Get version from package.json
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const packageJsonPath = path.join(__dirname, "..", "..", "package.json");
 
-let VERSION = "unknown";
-try {
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
-    VERSION = packageJson.version;
-} catch (_error) {
-    // Fallback version if package.json can't be read
-    VERSION = "0.0.3";
+/**
+ * The version of fcm: the one its own package.json says. A package.json that cannot be read
+ * or names no version is an error — no version is made up.
+ */
+export function readVersion(file: string = packageJsonPath): string {
+    let version: unknown;
+    try {
+        version = JSON.parse(fs.readFileSync(file, "utf-8")).version;
+    } catch (error) {
+        throw new Error(`Cannot read the version of fcm from ${file}`, { cause: error });
+    }
+    if (typeof version !== "string" || version === "") {
+        throw new Error(`${file} names no version of fcm`);
+    }
+    return version;
 }
 
 function showHelp() {
@@ -65,7 +73,15 @@ async function main() {
     }
 
     if (command === "--version" || command === "-v") {
-        console.log(VERSION);
+        try {
+            console.log(readVersion());
+        } catch (error) {
+            console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            if (process.env.NODE_ENV === "test") {
+                throw error;
+            }
+            process.exit(1);
+        }
         if (process.env.NODE_ENV === "test") {
             return;
         }
@@ -151,17 +167,32 @@ export function parseArgs(args: string[]): {
     return { positional, options };
 }
 
+/**
+ * The package.json of the current folder, or null when there is none. One that is there and
+ * cannot be read, or is not a JSON object, is an error: a command must not take a broken
+ * file for "nothing configured" — `fcm init` would write a new one over it.
+ */
 export async function loadPackageJson(): Promise<any> {
     const packagePath = path.join(process.cwd(), "package.json");
+    let content: string;
     try {
-        if (fs.existsSync(packagePath)) {
-            const content = fs.readFileSync(packagePath, "utf-8");
-            return JSON.parse(content);
-        }
-    } catch (_error) {
-        // Ignore parse errors
+        content = fs.readFileSync(packagePath, "utf-8");
+    } catch (error) {
+        if (isMissingFile(error)) return null;
+        throw new Error(`Cannot read ${packagePath}`, { cause: error });
     }
-    return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(content);
+    } catch (error) {
+        throw new Error(`${packagePath} is not JSON: ${error instanceof Error ? error.message : String(error)}`, {
+            cause: error,
+        });
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error(`${packagePath} is not a JSON object`);
+    }
+    return parsed;
 }
 
 export async function savePackageJson(data: any): Promise<void> {

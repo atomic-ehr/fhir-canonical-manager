@@ -1,3 +1,4 @@
+import { isFcmError, isNotFound } from "../errors.js";
 import { CanonicalManager } from "../index.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
 
@@ -52,7 +53,13 @@ export async function resolveCommand(args: string[]): Promise<void> {
             console.log(JSON.stringify(resource, null, 2));
         }
     } catch (error) {
-        console.error(`Error: Resource not found: ${url}`);
+        // "Not found" is said only for the two errors that mean it. Any other one — a file
+        // that cannot be read, a question with more than one answer — is thrown as it is and
+        // printed with its own message.
+        if (!isNotFound(error)) throw error;
+        console.error(
+            isFcmError(error, "NOT_FOUND") ? `Error: Resource not found: ${url}` : `Error: ${(error as Error).message}`,
+        );
         if (process.env.NODE_ENV === "test") {
             throw error;
         }

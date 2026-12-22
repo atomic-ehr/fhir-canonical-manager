@@ -73,7 +73,7 @@ const loadResources = async (
     };
 
     // No shipped index, or one that is not to be used → scan the directory.
-    const indexed = mode === "regenerate" ? undefined : await collectFromIndex(packagePath);
+    const indexed = mode === "regenerate" ? undefined : await collectFromIndex(packagePath, report);
     if (!indexed) {
         const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath, report));
         if (count > 0) {
@@ -87,7 +87,7 @@ const loadResources = async (
 
     // Usable shipped index (plus any examples index).
     const examplesPath = path.join(packagePath, "examples");
-    const examples = await collectFromIndex(examplesPath);
+    const examples = await collectFromIndex(examplesPath, report);
     if (!examples) return { count: root.count, usedIndex: true };
     return {
         count: root.count + (await byIndex(examplesPath, "examples/.index.json", examples)).count,

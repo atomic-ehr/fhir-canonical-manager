@@ -83,11 +83,19 @@ export const calculatePackageLockHash = async (npmPackagePath: string): Promise<
     return undefined;
 };
 
+/**
+ * A record keyed by what packages say — a package name, a canonical url. It inherits nothing:
+ * `constructor` or `__proto__` asked of it is a key that is not there, not a function of
+ * `Object`.
+ */
+export const bare = <T>(from?: Record<string, T>): Record<string, T> =>
+    Object.assign(Object.create(null) as Record<string, T>, from);
+
 export const createCacheRecord = (): ExtendedCache => {
     return {
-        entries: {},
-        packages: {},
-        references: {},
+        entries: bare(),
+        packages: bare(),
+        references: bare(),
         referenceManager: createReferenceManager(),
     };
 };
