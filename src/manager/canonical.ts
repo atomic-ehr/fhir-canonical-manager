@@ -14,6 +14,7 @@ import {
     flushCache as flushCacheFromDisk,
     loadCacheRecordFromDisk,
     saveCacheRecordToDisk,
+    settingsKeyPart,
 } from "../cache.js";
 import { chainManagers } from "../chain.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
@@ -53,7 +54,7 @@ import { isPathSpec, normalizePackageSpec, parsePackageRef } from "./package-spe
  * Resolve the effective `packageIndex` mode, translating the deprecated
  * `ignorePackageIndex` boolean. Throws if both are set.
  */
-const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
+const packageIndexModeOf = (config: Config): PackageIndexMode => {
     // No deprecated flag → just use packageIndex (default "use").
     if (config.ignorePackageIndex === undefined) return config.packageIndex ?? "use";
 
@@ -63,10 +64,17 @@ const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
             "Cannot set both `packageIndex` and the deprecated `ignorePackageIndex`. Use `packageIndex` only.",
         );
     }
-    console.warn(
-        '`ignorePackageIndex` is deprecated; use `packageIndex` instead ("regenerate" replaces `true`, "use" replaces `false`).',
-    );
     return config.ignorePackageIndex ? "regenerate" : "use";
+};
+
+const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
+    const mode = packageIndexModeOf(config);
+    if (config.ignorePackageIndex !== undefined) {
+        console.warn(
+            '`ignorePackageIndex` is deprecated; use `packageIndex` instead ("regenerate" replaces `true`, "use" replaces `false`).',
+        );
+    }
+    return mode;
 };
 
 /** A diagnostics sink plus the backing entries array exposed via `report()`. */
@@ -373,7 +381,17 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             return entry.read.cacheKeyPart;
         });
         const archiveParts = Array.from(archives, ([path, { hash }]) => JSON.stringify({ type: "tgz", path, hash }));
-        return [...packageSpecs, ...localParts, ...archiveParts];
+        // What is installed and indexed depends on these as much as on the list: the same list
+        // under another registry, another index mode or with the dependencies of the local
+        // packages left out is another record. Patches are functions and are not here — a record
+        // is checked against them when it is read (areCachedManifestsCurrent, the index patches
+        // run per manager).
+        const settings = settingsKeyPart({
+            registry,
+            packageIndex: packageIndexModeOf(config),
+            skipLocalDependencyInstall: config.skipLocalDependencyInstall === true,
+        });
+        return [...packageSpecs, ...localParts, ...archiveParts, settings];
     };
     const localPackageTargetPath = (packageName: PackageName, npmPackagePath: string): string => {
         const segments = packageName.startsWith("@") ? packageName.split("/") : [packageName];
@@ -660,6 +678,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
 
         await adoptListedArchives();
+        // What is left in the list is an address or a package of the registry: one that is
+        // not named as a package is an error here, before a folder is made for the list.
+        for (const spec of packageSpecs) {
+            if (archives.has(spec) || pathPackageMeta.has(spec) || isPathSpec(spec)) continue;
+            if (!spec.startsWith("http://") && !spec.startsWith("https://")) parsePackageRef(spec);
+        }
         await readLocalPackages();
         await ensureDir(workingDir);
         // dropCache: nothing kept on disk is loaded. Only a manager built from nothing removes
@@ -681,11 +705,11 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         if (cachedData !== undefined && hasInstalledPackages) {
             const cacheKeyMatches = cachedData.cacheKey === cacheKey;
 
+            // The lock file the record was written beside, or none (nothing was installed by the
+            // package manager: local folders only). One that appeared or went since is a folder
+            // the record does not describe.
             const currentLockHash = await calculatePackageLockHash(npmPackagePath);
-            const lockHashMatches =
-                currentLockHash === undefined ||
-                cachedData.packageLockHash === undefined ||
-                currentLockHash === cachedData.packageLockHash;
+            const lockHashMatches = currentLockHash === cachedData.packageLockHash;
 
             const cachedPackagesPresent = await areCachedPackagePathsPresent(cachedData.packages);
 
@@ -1227,6 +1251,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 `A dependency of a local package is a package of the registry (name@version), not a path: ${byPath} — add an archive with addTgzPackage and a folder with addLocalPackage`,
             );
         }
+        // Each of the others is an address or name@version — said now, before anything is
+        // copied or installed, also when the dependencies are not installed at all.
+        for (const dependency of normalizedConfig.dependencies ?? []) {
+            const named = dependency.trim();
+            if (!named.startsWith("http://") && !named.startsWith("https://")) parsePackageRef(named);
+        }
         // Before the folder is copied: a missing folder is an install failure, not ENOENT.
         if (!(await fileExists(normalizedConfig.path))) {
             throw new FcmError("INSTALL_FAILED", `Local package folder not found: ${normalizedConfig.path}`);
@@ -1251,6 +1281,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const flushCache = (): Promise<void> =>
         exclusive(async () => {
             await flushCacheFromDisk(workingDir);
+            // "The catalog has nothing for this" is an answer kept too: a flush asks again. Not
+            // in destroy — an install of resolveMissing rebuilds, and would forget in the middle.
+            // maxInstalls is the limit of the manager and is not given back.
+            missingKeys.clear();
             if (initialized) destroyNow();
         });
 

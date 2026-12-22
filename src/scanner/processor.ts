@@ -28,17 +28,22 @@ export type IndexLoadResult = { ok: true; count: number } | { ok: false; reason:
  * Read and validate a package `.index.json`, collecting entries **without** mutating the
  * cache. On `"missing-files"` the partial (resolvable) set is still returned, so callers
  * can choose to commit it (`"use"`) or discard it and fall back to a scan (`"recover"`).
+ *
+ * No `.index.json` in the folder is `undefined` — there is no index to read. One that is
+ * there and cannot be read is an error (`IO_FAILED`), not a broken index: what stands in it
+ * is not known.
  */
 export const collectFromIndex = async (
     basePath: string,
-): Promise<{ result: IndexLoadResult; entries: CollectedEntry[] }> => {
+): Promise<{ result: IndexLoadResult; entries: CollectedEntry[] } | undefined> => {
     const indexPath = path.join(basePath, ".index.json");
 
     let indexContent: string;
     try {
         indexContent = await fs.readFile(indexPath, "utf-8");
-    } catch {
-        return { result: { ok: false, reason: "unparseable" }, entries: [] };
+    } catch (error) {
+        if (isMissingFile(error)) return undefined;
+        throw new FcmError("IO_FAILED", `Cannot read the index ${indexPath}`, { cause: error });
     }
 
     const index = parseIndex(indexContent, indexPath);
@@ -164,7 +169,9 @@ export const commitEntries = (cache: ExtendedCache, packageJson: PackageJson, en
  * warning on partial corruption (files referenced but missing on disk).
  */
 export const processIndex = async (basePath: string, packageJson: PackageJson, cache: ExtendedCache): Promise<void> => {
-    const { result, entries } = await collectFromIndex(basePath);
+    const indexed = await collectFromIndex(basePath);
+    if (!indexed) return;
+    const { result, entries } = indexed;
     commitEntries(cache, packageJson, entries);
     if (!result.ok && result.reason === "missing-files") {
         console.warn(

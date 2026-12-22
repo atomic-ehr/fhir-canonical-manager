@@ -9,20 +9,11 @@ import * as Path from "node:path";
 import { promisify } from "node:util";
 import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
+import { isValidPackageRef } from "./manager/package-spec.js";
 import { applyPatches } from "./patches.js";
 import type { PackageJson, PackageManager, PackageName, PackagePatch, PatchReportSink } from "./types/index.js";
 
 const execAsync = promisify(exec);
-
-const isValidPackageRef = (pkg: string): boolean => {
-    if (pkg.startsWith("http://") || pkg.startsWith("https://")) {
-        return true;
-    }
-    if (pkg.startsWith("/") || pkg.startsWith("./") || pkg.startsWith("../")) {
-        return /^[a-zA-Z0-9_./@-]+$/.test(pkg);
-    }
-    return /^(@[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/.test(pkg);
-};
 
 const shellEscape = (str: string): string => {
     return str.replace(/'/g, "'\\''");

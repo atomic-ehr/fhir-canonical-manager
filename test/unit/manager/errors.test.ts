@@ -124,6 +124,63 @@ describe("errors carry a stable code", () => {
         expect(isFcmError(e, "INVALID_PACKAGE_REF")).toBe(true);
     });
 
+    test("a package is named name or name@version; nothing else is guessed at", async () => {
+        const { parsePackageRef, isValidPackageRef } = await import("../../../src/manager/package-spec");
+        expect(parsePackageRef("hl7.fhir.r4.core@4.0.1")).toEqual({ name: "hl7.fhir.r4.core", version: "4.0.1" });
+        expect(parsePackageRef("hl7.fhir.r4.core")).toEqual({ name: "hl7.fhir.r4.core", version: "latest" });
+        expect(parsePackageRef(" @scope/pkg@1.0.0-ballot ")).toEqual({ name: "@scope/pkg", version: "1.0.0-ballot" });
+        expect(parsePackageRef("@scope/pkg")).toEqual({ name: "@scope/pkg", version: "latest" });
+        // `name@` used to be the latest, `name#version` a package of that name, a name with a
+        // space a name.
+        for (const ref of [
+            "hl7.fhir.r4.core@",
+            "hl7.fhir.r4.core#4.0.1",
+            "bad name@1.0.0",
+            "name@1 0",
+            "@scope/",
+            "",
+        ]) {
+            const e = await caught(Promise.resolve().then(() => parsePackageRef(ref)));
+            expect([ref, isFcmError(e, "INVALID_PACKAGE_REF")]).toEqual([ref, true]);
+            expect(String((e as Error).message)).toContain(JSON.stringify(ref));
+        }
+        // The FHIR way of writing it is named in the error, not only refused.
+        const hash = await caught(Promise.resolve().then(() => parsePackageRef("hl7.fhir.r4.core#4.0.1")));
+        expect(String((hash as Error).message)).toContain("not name#version");
+        expect(isValidPackageRef("hl7.fhir.r4.core@")).toBe(false);
+        expect(isValidPackageRef("hl7.fhir.r4.core@4.0.1")).toBe(true);
+        expect(isValidPackageRef("@scope/pkg@1.0.0")).toBe(true);
+        expect(isValidPackageRef("https://packages.test/a.tgz")).toBe(true);
+    });
+
+    test("a list of packages or a dependency with such a name: an error before anything is installed", async () => {
+        const workingDir = path.join(tmpRoot, "bad-refs");
+        for (const ref of ["some.pkg@", "some.pkg#1.0.0"]) {
+            const listed = CanonicalManager({ packages: [ref], workingDir });
+            expect(isFcmError(await caught(listed.init()), "INVALID_PACKAGE_REF")).toBe(true);
+
+            const ready = CanonicalManager({ packages: [], workingDir });
+            await ready.init();
+            const revision = ready.revision();
+            expect(isFcmError(await caught(ready.addPackages(ref)), "INVALID_PACKAGE_REF")).toBe(true);
+            expect(
+                isFcmError(
+                    await caught(
+                        ready.addLocalPackage({ name: "x.pkg", version: "1.0.0", path: tmpRoot, dependencies: [ref] }),
+                    ),
+                    "INVALID_PACKAGE_REF",
+                ),
+            ).toBe(true);
+            // Nothing changed, and the list is as it was.
+            expect(ready.revision()).toBe(revision);
+            expect(await ready.packages()).toEqual([]);
+            await ready.destroy();
+        }
+        // No folder was made for a list that names no package.
+        const made = await fs.readdir(workingDir).catch(() => [] as string[]);
+        expect(made.filter((f) => /^[0-9a-f]{64}$/.test(f)).length).toBeLessThanOrEqual(1);
+    });
+
     test("isFcmError and isNotFound on other errors: false", () => {
         expect(isFcmError(new Error("Cannot resolve canonical URL: x"))).toBe(false);
         expect(isNotFound(new Error("Cannot resolve canonical URL: x"))).toBe(false);

@@ -459,6 +459,48 @@ describe("resolveMissing", () => {
         expect(s.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/f-2.0.0.tgz"]);
     });
 
+    test("an absence is remembered until the cache is flushed, and then asked again", async () => {
+        const served: Served = { catalog: {}, files: {} };
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+
+        // The catalog has it now; the manager still remembers that it had not.
+        Object.assign(served, twoVersions());
+        const asked = s.requests.length;
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(s.requests.length).toBe(asked);
+
+        await m.flushCache();
+        await m.init();
+        expect((await m.resolveEntry(PROFILE)).package?.version).toBe("2.0.0");
+    });
+
+    test("a flush does not give maxInstalls back", async () => {
+        const served = twoVersions();
+        const file = served.files["https://cdn.test/f-2.0.0.tgz"] as Uint8Array;
+        delete served.files["https://cdn.test/f-2.0.0.tgz"];
+        const s = server(served);
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
+        });
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+
+        served.files["https://cdn.test/f-2.0.0.tgz"] = file;
+        await m.flushCache();
+        await m.init();
+        await expect(m.resolveEntry(PROFILE)).rejects.toThrow();
+        expect(s.requests.filter((u) => u.endsWith(".tgz")).length).toBe(1);
+    });
+
     test("a catalog that does not answer is not remembered as an absence", async () => {
         const served = twoVersions();
         served.catalogDown = true;

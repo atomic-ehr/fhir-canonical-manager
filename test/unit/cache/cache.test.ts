@@ -28,14 +28,14 @@ describe("Cache Module", () => {
     });
 
     describe("computeCacheKey", () => {
-        test("should compute consistent hash for same packages", () => {
+        test("the same list is the same key; another order is another key", () => {
             const hash1 = computeCacheKey("bun", ["foo", "bar"]);
-            const hash2 = computeCacheKey("bun", ["bar", "foo"]);
 
-            expect(hash1).toBeDefined();
             expect(typeof hash1).toBe("string");
             expect(hash1.length).toBe(64); // SHA256 hex string length
-            expect(hash1).toBe(hash2);
+            expect(computeCacheKey("bun", ["foo", "bar"])).toBe(hash1);
+            // Which version of a shared dependency is installed depends on the order.
+            expect(computeCacheKey("bun", ["bar", "foo"])).not.toBe(hash1);
         });
 
         test("should compute different hashes for different package lists", () => {

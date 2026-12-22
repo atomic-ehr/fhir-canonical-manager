@@ -13,20 +13,43 @@ export const normalizePackageSpec = (spec: string): string => {
     return spec;
 };
 
+const PACKAGE_NAME = /^(@[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9._-]+$/;
+const PACKAGE_VERSION = /^[a-zA-Z0-9._-]+$/;
+
+/**
+ * What the package manager is given to install: an address, a path, or `name` / `name@version`.
+ * One grammar for every place a package is named — the list of packages, the dependencies of
+ * a local package, what is installed.
+ */
+export const isValidPackageRef = (pkg: string): boolean => {
+    if (pkg.startsWith("http://") || pkg.startsWith("https://")) {
+        return true;
+    }
+    if (pkg.startsWith("/") || pkg.startsWith("./") || pkg.startsWith("../")) {
+        return /^[a-zA-Z0-9_./@-]+$/.test(pkg);
+    }
+    const at = pkg.lastIndexOf("@");
+    if (at <= 0) return PACKAGE_NAME.test(pkg);
+    return PACKAGE_NAME.test(pkg.slice(0, at)) && PACKAGE_VERSION.test(pkg.slice(at + 1));
+};
+
+/**
+ * A package of the registry as it is named: `name@version`, or `name` — the latest. Anything
+ * else is an error and is not guessed at: `name@` is not the latest, and `name#version` (how
+ * FHIR writes it) is not a package called `name#version`.
+ */
 export const parsePackageRef = (pkgRef: string): PackageId => {
     const trimmed = pkgRef.trim();
-    if (!trimmed) {
-        throw new FcmError("INVALID_PACKAGE_REF", `Invalid FHIR package meta: ${pkgRef}`);
-    }
-    const atIndex = trimmed.lastIndexOf("@");
-    if (atIndex > 0) {
-        return {
-            name: trimmed.slice(0, atIndex),
-            version: trimmed.slice(atIndex + 1) || "latest",
-        };
-    }
-    return {
-        name: trimmed,
-        version: "latest",
-    };
+    const invalid = (why: string) =>
+        new FcmError("INVALID_PACKAGE_REF", `Invalid package reference ${JSON.stringify(pkgRef)}: ${why}`);
+    if (!trimmed) throw invalid("it is empty");
+    if (trimmed.includes("#")) throw invalid("a package is named name@version, not name#version");
+    const at = trimmed.lastIndexOf("@");
+    const name = at > 0 ? trimmed.slice(0, at) : trimmed;
+    if (!PACKAGE_NAME.test(name)) throw invalid("the name is not a package name");
+    if (at <= 0) return { name, version: "latest" };
+    const version = trimmed.slice(at + 1);
+    if (!version) throw invalid("the version after @ is empty — leave the @ out for the latest");
+    if (!PACKAGE_VERSION.test(version)) throw invalid("the version is not a version");
+    return { name, version };
 };

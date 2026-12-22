@@ -94,7 +94,7 @@ describe("installLocalFolder", () => {
             name: "local.test.package",
             version: "1.0.0",
             path: sourceDir,
-            dependencies: ["dep.pkg.one@1.0.0", "./relative/path", "dep.pkg.two@2.0.0"],
+            dependencies: ["dep.pkg.one@1.0.0", "https://packages.test/by-address.tgz", "dep.pkg.two@2.0.0"],
         };
 
         await installLocalFolder(config, destDir);
@@ -102,9 +102,21 @@ describe("installLocalFolder", () => {
         const pkgPath = path.join(destDir, "node_modules", "local.test.package", "package.json");
         const pkgJson = JSON.parse(await fs.readFile(pkgPath, "utf-8"));
 
-        expect(pkgJson.dependencies?.["dep.pkg.one"]).toBe("1.0.0");
-        expect(pkgJson.dependencies?.["dep.pkg.two"]).toBe("2.0.0");
-        expect(pkgJson.dependencies?.["./relative/path"]).toBeUndefined();
+        // A package named by its address has no name to list it under.
+        expect(pkgJson.dependencies).toEqual({ "dep.pkg.one": "1.0.0", "dep.pkg.two": "2.0.0" });
+    });
+
+    test("a dependency that is not a package reference is an error, not a dependency left out", async () => {
+        for (const dependency of ["./relative/path", "dep.pkg@", "dep.pkg#1.0.0", "bad name@1.0.0", "  "]) {
+            const error = await installLocalFolder(
+                { name: "local.test.package", version: "1.0.0", path: sourceDir, dependencies: [dependency] },
+                destDir,
+            ).then(
+                () => undefined,
+                (e) => e,
+            );
+            expect(error).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+        }
     });
 
     test("creates package.json with dependencies when source has none", async () => {

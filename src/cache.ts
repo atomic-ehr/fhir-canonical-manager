@@ -3,16 +3,45 @@ import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { FcmError, isMissingFile } from "./errors.js";
 import { createReferenceManager, type ReferenceManager } from "./reference.js";
-import type { CacheData, CacheKey, IndexCache, PackageInfo, PackageManager } from "./types/index.js";
+import type { CacheData, CacheKey, IndexCache, PackageIndexMode, PackageInfo, PackageManager } from "./types/index.js";
 
 export interface ExtendedCache extends IndexCache {
     referenceManager: ReferenceManager;
 }
 
+// The list as it is written, not sorted: which version of a dependency two packages share is
+// installed depends on which of them is reached first, so the same packages in another order
+// are another record.
 export const computeCacheKey = (packageManager: PackageManager, packages: string[]): CacheKey => {
-    const content = JSON.stringify({ packageManager, packages: packages.toSorted() });
+    const content = JSON.stringify({ packageManager, packages });
     const hash = createHash("sha256").update(content).digest("hex");
     return hash as CacheKey;
+};
+
+/**
+ * The settings a record depends on, as one more part of its key. The registry is named by
+ * where the packages come from, without who asks: a user name or a token in the url is not
+ * written into the key.
+ */
+export const settingsKeyPart = (settings: {
+    registry: string;
+    packageIndex: PackageIndexMode;
+    skipLocalDependencyInstall: boolean;
+}): string => {
+    let url: URL;
+    try {
+        url = new URL(settings.registry);
+    } catch (error) {
+        throw new FcmError("INVALID_CONFIG", "Config.registry is not a url", { cause: error });
+    }
+    url.username = "";
+    url.password = "";
+    return JSON.stringify({
+        type: "settings",
+        registry: url.href,
+        packageIndex: settings.packageIndex,
+        skipLocalDependencyInstall: settings.skipLocalDependencyInstall,
+    });
 };
 
 /** Records written before `indexEntry` patches became per-run have them baked in and would

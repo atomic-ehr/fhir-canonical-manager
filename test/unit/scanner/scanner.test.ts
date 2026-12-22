@@ -539,6 +539,160 @@ describe("Scanner Module", () => {
         });
     });
 
+    describe("an index that is broken or cannot be read (FHIR-110)", () => {
+        const writeResource = (filePath: string, url: string) =>
+            fs.writeFile(filePath, JSON.stringify({ resourceType: "StructureDefinition", url, kind: "resource" }));
+        const indexOf = (...files: [string, string][]) =>
+            JSON.stringify({
+                "index-version": 1,
+                files: files.map(([filename, url]) => ({
+                    filename,
+                    resourceType: "StructureDefinition",
+                    id: "x",
+                    url,
+                })),
+            });
+        // A package with a good index, and examples whose index names a file that is not there.
+        const withBrokenExamples = async (): Promise<string> => {
+            const packagePath = path.join(tempDir, "pkg");
+            const examplesPath = path.join(packagePath, "examples");
+            await fs.mkdir(examplesPath, { recursive: true });
+            await fs.writeFile(
+                path.join(packagePath, "package.json"),
+                JSON.stringify({ name: "test.package", version: "1.0.0" }),
+            );
+            await fs.writeFile(path.join(packagePath, ".index.json"), indexOf(["Profile.json", "http://ex/Profile"]));
+            await touchFile(path.join(packagePath, "Profile.json"));
+            await fs.writeFile(
+                path.join(examplesPath, ".index.json"),
+                indexOf(["Listed.json", "http://ex/Listed"], ["Missing.json", "http://ex/Missing"]),
+            );
+            await writeResource(path.join(examplesPath, "Listed.json"), "http://ex/Listed");
+            await writeResource(path.join(examplesPath, "Unlisted.json"), "http://ex/Unlisted");
+            return packagePath;
+        };
+        const warned = async (act: () => Promise<unknown>): Promise<string[]> => {
+            const warnings: string[] = [];
+            const original = console.warn;
+            console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+            try {
+                await act();
+            } finally {
+                console.warn = original;
+            }
+            return warnings;
+        };
+
+        test('a broken index of examples, "use": what is there is kept, and it is said', async () => {
+            const cache = createCacheRecord();
+            const packagePath = await withBrokenExamples();
+            const warnings = await warned(() => loadPackage(packagePath, cache, mkScanOptions()));
+
+            expect(cache.entries["http://ex/Profile"]).toHaveLength(1);
+            expect(cache.entries["http://ex/Listed"]).toHaveLength(1);
+            expect(cache.entries["http://ex/Unlisted"]).toBeUndefined();
+            expect(warnings.some((w) => w.includes("examples/.index.json") && w.includes("missing-files"))).toBe(true);
+        });
+
+        test('a broken index of examples, "recover": the folder is scanned and the report says so', async () => {
+            const cache = createCacheRecord();
+            const packagePath = await withBrokenExamples();
+            const said: unknown[] = [];
+            await warned(() =>
+                loadPackage(
+                    packagePath,
+                    cache,
+                    mkScanOptions({ packageIndexMode: "recover", report: (e) => said.push(e) }),
+                ),
+            );
+
+            expect(cache.entries["http://ex/Profile"]).toHaveLength(1);
+            expect(cache.entries["http://ex/Listed"]).toHaveLength(1);
+            expect(cache.entries["http://ex/Unlisted"]).toHaveLength(1);
+            expect(said).toEqual([
+                {
+                    kind: "index-recovery",
+                    package: { name: "test.package", version: "1.0.0" },
+                    reason: "missing-files",
+                    recovered: 2,
+                },
+            ]);
+        });
+
+        test("an index that is there and cannot be read is an error, of the package and of its examples", async () => {
+            // A folder under the name of the index: it exists, and reading it fails.
+            const unreadable = async (where: "package" | "examples"): Promise<string> => {
+                const packagePath = path.join(tempDir, `pkg-${where}`);
+                const examplesPath = path.join(packagePath, "examples");
+                await fs.mkdir(examplesPath, { recursive: true });
+                await fs.writeFile(
+                    path.join(packagePath, "package.json"),
+                    JSON.stringify({ name: "test.package", version: "1.0.0" }),
+                );
+                await writeResource(path.join(packagePath, "Real.json"), "http://ex/Real");
+                if (where === "package") {
+                    await fs.mkdir(path.join(packagePath, ".index.json"));
+                } else {
+                    await fs.writeFile(path.join(packagePath, ".index.json"), indexOf(["Real.json", "http://ex/Real"]));
+                    await fs.mkdir(path.join(examplesPath, ".index.json"));
+                }
+                return packagePath;
+            };
+            for (const where of ["package", "examples"] as const) {
+                const packagePath = await unreadable(where);
+                for (const packageIndexMode of ["use", "recover"] as const) {
+                    const error = await loadPackage(
+                        packagePath,
+                        createCacheRecord(),
+                        mkScanOptions({ packageIndexMode }),
+                    ).then(
+                        () => undefined,
+                        (e) => e,
+                    );
+                    expect(error).toMatchObject({ code: "IO_FAILED" });
+                    expect(String((error as Error).message)).toContain(".index.json");
+                }
+            }
+        });
+
+        test("no index at all is not an error: the folder is scanned", async () => {
+            const cache = createCacheRecord();
+            const packagePath = path.join(tempDir, "pkg");
+            await fs.mkdir(packagePath, { recursive: true });
+            await fs.writeFile(
+                path.join(packagePath, "package.json"),
+                JSON.stringify({ name: "test.package", version: "1.0.0" }),
+            );
+            await writeResource(path.join(packagePath, "Real.json"), "http://ex/Real");
+            await warned(() => loadPackage(packagePath, cache, mkScanOptions()));
+            expect(cache.entries["http://ex/Real"]).toHaveLength(1);
+        });
+
+        test("packages are indexed by name, whatever order the disk lists them in", async () => {
+            const shared = "http://ex/Shared";
+            const nodeModules = path.join(tempDir, "node_modules");
+            const names = ["zz.last", "mm.middle", "@scope/zz", "aa.first", "@scope/aa"];
+            for (const name of names) {
+                const packagePath = path.join(nodeModules, ...name.split("/"));
+                await fs.mkdir(packagePath, { recursive: true });
+                await fs.writeFile(path.join(packagePath, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+                await fs.writeFile(path.join(packagePath, ".index.json"), indexOf(["Shared.json", shared]));
+                await touchFile(path.join(packagePath, "Shared.json"));
+            }
+            // The disk lists a folder in an order of its own (by hash on APFS and ext4, by
+            // creation elsewhere); the names here are created against the alphabet.
+            const cache = createCacheRecord();
+            await loadPackagesIntoCache(cache, tempDir, mkScanOptions());
+            expect(cache.entries[shared]?.map((e) => e.package?.name)).toEqual([
+                "@scope/aa",
+                "@scope/zz",
+                "aa.first",
+                "mm.middle",
+                "zz.last",
+            ]);
+        });
+    });
+
     describe("loadPackage with preprocessPackage hook", () => {
         test("should apply preprocessPackage hook to modify package.json in memory", async () => {
             const cache = createCacheRecord();

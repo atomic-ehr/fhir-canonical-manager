@@ -43,8 +43,38 @@ const loadResources = async (
 ): Promise<{ count: number; usedIndex: boolean }> => {
     const pkgId = `${packageJson.name}@${packageJson.version}`;
 
-    // No usable shipped index → scan the directory.
-    if (mode === "regenerate" || !(await fileExists(path.join(packagePath, ".index.json")))) {
+    // One folder read by the index it ships. A corrupt index: "recover" scans the folder and
+    // says so in the report; "use" keeps the part that is there and warns. The same for the
+    // package folder and for its examples — an index is not trusted more for where it lies.
+    const byIndex = async (
+        folder: string,
+        name: string,
+        indexed: NonNullable<Awaited<ReturnType<typeof collectFromIndex>>>,
+    ): Promise<{ count: number; usedIndex: boolean; ok: boolean }> => {
+        const { result, entries } = indexed;
+        if (result.ok) return { count: commitEntries(cache, packageJson, entries), usedIndex: true, ok: true };
+        if (mode === "recover") {
+            console.warn(`Recovered ${pkgId}: ${name} is ${result.reason}; scanning directory instead.`);
+            const count = commitEntries(cache, packageJson, await collectFromDirectory(folder, report));
+            report({
+                kind: "index-recovery",
+                package: { name: packageJson.name, version: packageJson.version },
+                reason: result.reason,
+                recovered: count,
+            });
+            return { count, usedIndex: false, ok: false };
+        }
+        const count = commitEntries(cache, packageJson, entries);
+        console.warn(
+            `Warning: ${pkgId} ${name} is ${result.reason}; loaded ${count} resource(s). ` +
+                `Set packageIndex: "recover" to fall back to a directory scan.`,
+        );
+        return { count, usedIndex: true, ok: false };
+    };
+
+    // No shipped index, or one that is not to be used → scan the directory.
+    const indexed = mode === "regenerate" ? undefined : await collectFromIndex(packagePath);
+    if (!indexed) {
         const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath, report));
         if (count > 0) {
             console.warn(`Warning: index generated for ${packageJson.name} (${count} resources)`);
@@ -52,36 +82,17 @@ const loadResources = async (
         return { count, usedIndex: false };
     }
 
-    const { result, entries } = await collectFromIndex(packagePath);
-
-    // Corrupt index: "recover" scans the directory; "use" keeps the partial set and warns.
-    if (!result.ok) {
-        if (mode === "recover") {
-            console.warn(`Recovered ${pkgId}: .index.json is ${result.reason}; scanning directory instead.`);
-            const count = commitEntries(cache, packageJson, await collectFromDirectory(packagePath, report));
-            report({
-                kind: "index-recovery",
-                package: { name: packageJson.name, version: packageJson.version },
-                reason: result.reason,
-                recovered: count,
-            });
-            return { count, usedIndex: false };
-        }
-        const count = commitEntries(cache, packageJson, entries);
-        console.warn(
-            `Warning: ${pkgId} .index.json is ${result.reason}; loaded ${count} resource(s). ` +
-                `Set packageIndex: "recover" to fall back to a directory scan.`,
-        );
-        return { count, usedIndex: true };
-    }
+    const root = await byIndex(packagePath, ".index.json", indexed);
+    if (!root.ok) return { count: root.count, usedIndex: root.usedIndex };
 
     // Usable shipped index (plus any examples index).
-    let count = commitEntries(cache, packageJson, entries);
     const examplesPath = path.join(packagePath, "examples");
-    if (await fileExists(path.join(examplesPath, ".index.json"))) {
-        count += commitEntries(cache, packageJson, (await collectFromIndex(examplesPath)).entries);
-    }
-    return { count, usedIndex: true };
+    const examples = await collectFromIndex(examplesPath);
+    if (!examples) return { count: root.count, usedIndex: true };
+    return {
+        count: root.count + (await byIndex(examplesPath, "examples/.index.json", examples)).count,
+        usedIndex: true,
+    };
 };
 
 /**

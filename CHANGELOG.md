@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong input used to be guessed at.
+
+- A package reference is `name`, `name@version`, an address or a path, and nothing else is guessed:
+  `name@` used to mean the latest, `name#version` a package of that very name, and a dependency of a local
+  package that did not parse was left out without a word. Each is `INVALID_PACKAGE_REF` now, said before
+  anything is installed — for `Config.packages`, `addPackages` and `LocalPackageConfig.dependencies`.
+- An index that is there and cannot be read is `IO_FAILED`, not "a corrupt index": before, any failure to
+  read `.index.json` (permissions, a folder under its name) was taken for an unparseable index and the
+  package was loaded with what a directory scan found, or with nothing.
+- The index of the `examples` folder follows `packageIndex` like the index of the package: its result used
+  to be thrown away — a corrupt one loaded a part of the examples with no warning, and `"recover"` did not
+  recover it.
+- The record on disk is the record of its settings: the registry (without user name and password),
+  `packageIndex` and `skipLocalDependencyInstall` are part of the cache key — the same packages under
+  another registry used to read the record of the first. The order of the list is part of the key too (it
+  was sorted away). Records written by earlier versions are not read; they are rebuilt.
+- A record is read only beside the lock file it was written with. Before, a missing lock file on either
+  side counted as a match, so a record survived the removal of its lock file.
+- Packages are indexed in the order of their names. Before, in the order the disk listed `node_modules` —
+  which package answered a url two packages share depended on the file system.
+- `flushCache()` forgets what `resolveMissing` remembered as absent: the next question asks the catalog
+  again. `maxInstalls` is not given back.
+
 ## 0.0.38
 
 - `revision(): number` on every manager (FHIR-112): a number that grows each time what the manager answers

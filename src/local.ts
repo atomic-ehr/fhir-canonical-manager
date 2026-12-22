@@ -5,19 +5,6 @@ import { ensureDir, fileExists } from "./fs/index.js";
 import { isPathSpec, parsePackageRef } from "./manager/package-spec.js";
 import type { IndexFile, IndexFileEntry, LocalPackageConfig, PackageId } from "./types/index.js";
 
-const parseDependencySpec = (spec: string): PackageId | undefined => {
-    const trimmed = spec.trim();
-    if (!trimmed || isPathSpec(trimmed) || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        return undefined;
-    }
-
-    try {
-        return parsePackageRef(trimmed);
-    } catch {
-        return undefined;
-    }
-};
-
 interface FhirResource {
     resourceType?: string;
     id?: string;
@@ -120,8 +107,18 @@ export const installLocalFolder = async (config: LocalPackageConfig, destPath: s
     const dependencyMap = packageJson.dependencies as Record<string, string>;
     if (config.dependencies) {
         for (const dep of config.dependencies) {
-            const parsed = parseDependencySpec(dep);
-            if (!parsed) continue;
+            const trimmed = dep.trim();
+            if (isPathSpec(trimmed)) {
+                throw new FcmError(
+                    "INVALID_PACKAGE_REF",
+                    `A dependency of a local package is a package of the registry (name@version), not a path: ${dep}`,
+                );
+            }
+            // A package named by its address has no name to write here: it is installed as it
+            // is given, and the manifest of the local package does not list it.
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) continue;
+            // Anything else is name@version, or an error — not a dependency left out.
+            const parsed = parsePackageRef(trimmed);
             if (!dependencyMap[parsed.name]) {
                 dependencyMap[parsed.name] = parsed.version;
             }

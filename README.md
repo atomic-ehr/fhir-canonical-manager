@@ -340,6 +340,19 @@ type PackageIndexMode = "use" | "recover" | "regenerate";
   it's corrupt or incomplete (unparseable, or references files missing on disk).
 - **`"regenerate"`**: ignore shipped indexes and always scan.
 
+The index of the `examples` folder of a package is read by the same rule as the index of the package: a
+corrupt one is warned about under `"use"` and scanned around under `"recover"` (an `index-recovery` entry in
+`report()`). An index that is there and cannot be read — permissions, a folder under its name — is not a
+corrupt index: it is `IO_FAILED`, in every mode. Only an index that is not there means "no index".
+
+The mode is part of the cache key, with the registry (without its user name and password) and
+`skipLocalDependencyInstall`: the same packages under another of these are another record on disk. The list
+of packages is in the key in the order it is written — which version of a shared dependency is installed
+depends on which package is reached first. A record is read while the lock file beside it (`bun.lock`,
+`package-lock.json`) is the one it was written with; one that appeared, changed or went since means the
+folder is not what the record describes, and the index is built again. Packages are indexed in the order of
+their names, not in the order the disk lists them.
+
 `ignorePackageIndex` is a deprecated alias (`true` → `"regenerate"`, `false` → `"use"`);
 setting both it and `packageIndex` throws.
 
@@ -482,7 +495,9 @@ await manager.resolveEntry(
   not asked.
 - A question that could not be answered — url, version, package and the context package —
   is remembered and not asked again; another version of the same url still is. A catalog
-  that does not answer (an error status, no connection) is not remembered.
+  that does not answer (an error status, no connection) is not remembered. `flushCache()` forgets what
+  was remembered — the next question asks the catalog again; it does not give `maxInstalls` back, that is
+  the limit of the manager.
 - `report()` lists every install: `{ kind: "fetched"; url; package; from: "catalog" }`.
 
 ### `init(): Promise<void>`
@@ -559,7 +574,7 @@ messages are as before.
 | `INVALID_CONFIG` | the configuration contradicts itself |
 | `NO_PACKAGE_MANAGER` | neither bun nor npm is found and `packageManager` is not set |
 | `INSTALL_FAILED` | a package could not be installed: the `.tgz` or folder is missing, holds no FHIR resources, or bun / npm failed (`cause` holds the original error) |
-| `INVALID_PACKAGE_REF` | a package reference is not `name@version` (or a path) |
+| `INVALID_PACKAGE_REF` | a package reference is not `name`, `name@version`, an address or a path: `name@` (an empty version is not the latest), `name#version` (how FHIR writes it), a name with a space. Said before anything is installed — for the list of packages, `addPackages` and the dependencies of a local package |
 | `PACKAGE_INVALID` | an installed package whose `package.json` is not JSON, or a patch that failed on it (`cause`) |
 | `CACHE_FAILED` | the cache folder or its index exists but cannot be read, parsed or removed (`cause`); `flushCache()` and a new `init()` rebuild it |
 | `IO_FAILED` | a file or folder that exists cannot be read or created (permissions, a file where a folder should be) (`cause`) |
