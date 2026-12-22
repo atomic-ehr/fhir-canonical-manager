@@ -139,12 +139,14 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     // the same version: the one given first — the entries of a url are held in the order the
     // packages were given, so no other order is asked for.
     const choose = (url: string, options?: LookupOptions): Choice | undefined =>
-        pickEntry(byUrl.get(url) ?? [], options, (pkg, exact) => {
-            // The package in its own version first — on every edge, not only for the package of
-            // the reference; by name only when that version is not held and the edge allows it.
-            const manifest =
-                manifests.get(`${pkg.name}#${pkg.version}`) ?? (exact ? undefined : packageJsons.get(pkg.name));
-            return manifest ? ((manifest.dependencies as Record<string, string> | undefined) ?? {}) : undefined;
+        pickEntry(byUrl.get(url) ?? [], options, {
+            // Each version by its own manifest; an edge to a version that is not held leads to
+            // every version of that package that is (pick.ts, dependencyClosure).
+            dependenciesOf: (pkg) => {
+                const manifest = manifests.get(`${pkg.name}#${pkg.version}`);
+                return manifest ? ((manifest.dependencies as Record<string, string> | undefined) ?? {}) : undefined;
+            },
+            versionsOf: (name) => ids.filter((id) => id.name === name).map((id) => id.version),
         });
     // What there is to say about a choice (report()), each thing once.
     const said = new Map<string, ReportEntry>();

@@ -618,8 +618,12 @@ CanonicalManager({
   same JSON whatever the order of its keys. The version is a part of the resource, so two versions
   are two resources; what passes is one resource published in several packages.
 - `AMBIGUOUS` and `OUTSIDE_CONTEXT` are not misses: `isNotFound` is false for them, and a chain
-  does not go on to the next manager. A question that names a `version` or a `package` has one
-  answer and is not ambiguous.
+  does not go on to the next manager. Naming a `version` or a `package` narrows the question and
+  does not settle it: one version of a resource may be published in two packages (a tie), and one
+  package may hold several versions of it — both are judged by `several` like any other choice.
+- A tie is settled by the order the packages were listed in. A package listed by its address
+  (`https://…tgz`) has no name until it is installed, so in a tie it stands after the packages
+  listed by name.
 - A misspelt mode is `INVALID_CONFIG` when the manager is made.
 - A thing is said in `report()` once for an index; a new index (a package added, `flushCache`)
   says it again when it is asked again.
@@ -659,7 +663,7 @@ messages are as before.
 | `INVALID_CONFIG` | the configuration contradicts itself |
 | `NO_PACKAGE_MANAGER` | neither bun nor npm is found and `packageManager` is not set |
 | `INSTALL_FAILED` | a package could not be installed: the `.tgz` or folder is missing, holds no FHIR resources, or bun / npm failed (`cause` holds the original error) |
-| `INVALID_PACKAGE_REF` | a package reference is not `name`, `name@version`, an address or a path: `name@` (an empty version is not the latest), `name#version` (how FHIR writes it), a name with a space. Said before anything is installed — for the list of packages, `addPackages` and the dependencies of a local package |
+| `INVALID_PACKAGE_REF` | a package reference is not `name`, `name@version`, an address or a path: `name@` (an empty version is not the latest), `name#version` (how FHIR writes it), a name with a space, a range (`name@^1` — a list names what is installed, not what would do), a Windows path (`C:\…` — give it with forward slashes). A scope may have dots (`@my.org/pkg`) and a version build metadata (`1.0.0+build.5`). Said before anything is installed — for the list of packages, `addPackages` and the dependencies of a local package |
 | `PACKAGE_INVALID` | an installed package whose `package.json` is not JSON, or a patch that failed on it (`cause`) |
 | `CACHE_FAILED` | the cache folder or its index exists but cannot be read, parsed or removed (`cause`); `flushCache()` and a new `init()` rebuild it |
 | `IO_FAILED` | a file or folder that exists cannot be read or created (permissions, a file where a folder should be) (`cause`) |

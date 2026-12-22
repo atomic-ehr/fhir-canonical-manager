@@ -668,6 +668,31 @@ describe("Scanner Module", () => {
             expect(cache.entries["http://ex/Real"]).toHaveLength(1);
         });
 
+        test("the files of a package without an index are read by name, whatever order the disk lists them in", async () => {
+            const shared = "http://ex/SharedFile";
+            const packagePath = path.join(tempDir, "node_modules", "scanned.pkg");
+            await fs.mkdir(packagePath, { recursive: true });
+            await fs.writeFile(
+                path.join(packagePath, "package.json"),
+                JSON.stringify({ name: "scanned.pkg", version: "1.0.0" }),
+            );
+            const names = ["zz-last", "mm-middle", "aa-first", "kk", "bb", "yy", "cc", "xx", "dd", "ww"];
+            for (const name of names) {
+                await fs.writeFile(
+                    path.join(packagePath, `${name}.json`),
+                    JSON.stringify({ resourceType: "StructureDefinition", id: name, url: shared, version: "1.0.0" }),
+                );
+            }
+            const cache = createCacheRecord();
+            await loadPackagesIntoCache(cache, tempDir, mkScanOptions());
+            // The entries of one url are kept in the order their files were read.
+            const references = cache.referenceManager.getAllReferences();
+            const read = (cache.entries[shared] ?? []).map((e) =>
+                path.basename(references[e.id]?.filePath ?? "", ".json"),
+            );
+            expect(read).toEqual(names.toSorted());
+        });
+
         test("packages are indexed by name, whatever order the disk lists them in", async () => {
             const shared = "http://ex/Shared";
             const nodeModules = path.join(tempDir, "node_modules");

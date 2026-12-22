@@ -13,8 +13,10 @@ export const normalizePackageSpec = (spec: string): string => {
     return spec;
 };
 
-const PACKAGE_NAME = /^(@[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9._-]+$/;
-const PACKAGE_VERSION = /^[a-zA-Z0-9._-]+$/;
+// A scope may have dots (@my.org/pkg), a version build metadata (1.0.0+build.5). A range (^1,
+// ~1.2) is not a version: a list of packages names what is installed, not what would do.
+const PACKAGE_NAME = /^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
+const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
 
 /**
  * What the package manager is given to install: an address, a path, or `name` / `name@version`.
@@ -50,6 +52,8 @@ export const parsePackageRef = (pkgRef: string): PackageId => {
     if (at <= 0) return { name, version: "latest" };
     const version = trimmed.slice(at + 1);
     if (!version) throw invalid("the version after @ is empty — leave the @ out for the latest");
-    if (!PACKAGE_VERSION.test(version)) throw invalid("the version is not a version");
+    if (!PACKAGE_VERSION.test(version)) {
+        throw invalid("the version is not a version or a tag — a range (^1, ~1.2) is not taken");
+    }
     return { name, version };
 };

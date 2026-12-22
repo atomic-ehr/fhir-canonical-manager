@@ -20,8 +20,8 @@ export const computeCacheKey = (packageManager: PackageManager, packages: string
 
 /**
  * The settings a record depends on, as one more part of its key. The registry is named by
- * where the packages come from, without who asks: a user name or a token in the url is not
- * written into the key.
+ * where the packages come from, without who asks: a user name, a password, a query or a
+ * fragment of the url is not written into the key.
  */
 export const settingsKeyPart = (settings: {
     registry: string;
@@ -36,6 +36,10 @@ export const settingsKeyPart = (settings: {
     }
     url.username = "";
     url.password = "";
+    // A token may ride in the query (?token=…) or the fragment as well: neither names where
+    // the packages come from.
+    url.search = "";
+    url.hash = "";
     return JSON.stringify({
         type: "settings",
         registry: url.href,

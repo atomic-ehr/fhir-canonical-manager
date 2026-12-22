@@ -21,15 +21,15 @@ import { DEFAULT_REGISTRY } from "../constants.js";
 import { FcmError, isMissingFile } from "../errors.js";
 import { ensureDir, fileExists } from "../fs/index.js";
 import { installLocalFolder } from "../local.js";
-import { createMemoryManager } from "../memory.js";
+import { createMemoryManager, MEMORY_PACKAGE, memoryResourceList } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
 import {
     type Choice,
     checkedChoice,
-    type DependenciesOf,
     dependencyClosure,
     type OrderOf,
+    type Packages,
     pickEntry,
     rankCandidates,
     settleChoice,
@@ -320,7 +320,9 @@ const localCacheKeyPart = (config: LocalPackageConfig & { path: string }, source
         name: config.name,
         version: config.version,
         path: config.path,
-        dependencies: config.dependencies ? [...config.dependencies].sort() : [],
+        // In the order given: it is the order they are installed in, and the first version of
+        // a package reached is the one installed.
+        dependencies: config.dependencies ?? [],
         sourceHash,
     });
 
@@ -852,10 +854,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // The index holds one version of a package. The package a reference is written in must
     // be that very version (another version's manifest would choose for it); a dependency edge
     // may be answered by the version the index holds.
-    const dependenciesOf: DependenciesOf = (pkg, exact) => {
-        const info = cache.packages[pkg.name];
-        if (!info || (exact && info.id.version !== pkg.version)) return undefined;
-        return (info.packageJson?.dependencies as Record<string, string> | undefined) ?? {};
+    const packagesHeld: Packages = {
+        dependenciesOf: (pkg) => {
+            const info = cache.packages[pkg.name];
+            if (!info || info.id.version !== pkg.version) return undefined;
+            return (info.packageJson?.dependencies as Record<string, string> | undefined) ?? {};
+        },
+        versionsOf: (name) => {
+            const info = cache.packages[name];
+            return info ? [info.id.version] : [];
+        },
     };
     // Where a package stands in the list its user wrote — what decides between two packages
     // that hold the same version of a url. A package that is there only as a dependency comes
@@ -875,20 +883,20 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         };
     };
     const choose = (canonicalUrl: string, options?: LookupOptions): Choice | undefined =>
-        pickEntry(cache.entries[canonicalUrl] || [], options, dependenciesOf, listedOrder());
+        pickEntry(cache.entries[canonicalUrl] || [], options, packagesHeld, listedOrder());
 
     const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
         choose(canonicalUrl, options)?.entry;
 
     // What there is to say about a choice is said once for the index it was made over.
     const choiceSaid = new WeakMap<ReportEntry[], Set<string>>();
-    const sayOnce = (entry: ReportEntry): void => {
-        const said = choiceSaid.get(reportEntries) ?? new Set<string>();
-        choiceSaid.set(reportEntries, said);
+    const sayOnce = (report: ReportEntry[], entry: ReportEntry): void => {
+        const said = choiceSaid.get(report) ?? new Set<string>();
+        choiceSaid.set(report, said);
         const key = JSON.stringify(entry);
         if (said.has(key)) return;
         said.add(key);
-        reportEntries.push(entry);
+        report.push(entry);
     };
 
     // What is answered is a copy: the index is changed by a build only, never by who asked.
@@ -908,11 +916,15 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             found = choose(canonicalUrl, options);
         }
         if (found) {
+            // The index the choice was made over, and its report: settling may read files, and
+            // an index put meanwhile is another one — what is said of this choice is not said
+            // in its report.
             const record = cache;
+            const report = reportEntries;
             const settledChoice = await settleChoice(canonicalUrl, options, found, choiceSettings, (entry) =>
                 contentIn(record, entry),
             );
-            for (const entry of settledChoice.said) sayOnce(entry);
+            for (const entry of settledChoice.said) sayOnce(report, entry);
             return entryCopy(settledChoice.entry);
         }
         if ((cache.entries[canonicalUrl] || []).length === 0) {
@@ -1144,7 +1156,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         const context = options?.sourceContext?.package;
         // The packages the package of the reference depends on come first, nearest first, in
         // the version it names (pick.ts); then the version asked for, then the newest.
-        const closure = context ? dependencyClosure(context, dependenciesOf) : [];
+        const closure = context ? dependencyClosure(context, packagesHeld).edges : [];
         const ranked = rankCandidates(candidates, closure, options?.version);
 
         const dir = Path.join(workingDir, "resolve-missing");
@@ -1332,6 +1344,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
     // The chain asked in order: resources in memory, your own resolvers, the installed
     // packages (src/chain.ts). Without either, the manager itself.
-    const chain = [...(config.resources ? [createMemoryManager(config.resources)] : []), ...(config.resolvers ?? [])];
+    // The resources are a manager with the settings of this one: a choice among them is judged
+    // as a choice among the packages is.
+    const inMemory = config.resources
+        ? [
+              createMemoryManager({
+                  packages: [{ ...MEMORY_PACKAGE, resources: memoryResourceList(config.resources) }],
+                  ...(config.choice ? { choice: config.choice } : {}),
+              }),
+          ]
+        : [];
+    const chain = [...inMemory, ...(config.resolvers ?? [])];
     return chain.length > 0 ? chainManagers(...chain, manager) : manager;
 };

@@ -2,4 +2,4 @@
  * File system utilities exports
  */
 
-export { ensureDir, fileExists } from "./utils.js";
+export { byName, ensureDir, fileExists } from "./utils.js";

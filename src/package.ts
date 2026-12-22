@@ -195,9 +195,11 @@ export const installPackages = async (
                 }
             }
         } catch (err) {
-            console.error(`Failed to install package ${pkg}:`, err);
+            // Nothing is printed here: the error is thrown, with its cause. The message of a
+            // package manager that failed holds its command line — and in it the address of
+            // the registry as it was given, user and token included.
             if (err instanceof FcmError) throw err;
-            throw new FcmError("INSTALL_FAILED", `Failed to install package ${pkg}: ${err}`, { cause: err });
+            throw new FcmError("INSTALL_FAILED", `Failed to install package ${pkg}`, { cause: err });
         }
     };
 

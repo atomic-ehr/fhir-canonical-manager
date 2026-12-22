@@ -157,6 +157,27 @@ describe("a local folder without .index.json: every resource file is read", () =
         await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     });
 
+    test("the index written for the folder lists its files by name, whatever order the disk lists them in", async () => {
+        const root = path.join(tmpRoot, "ordered");
+        const source = path.join(root, "source");
+        const dest = path.join(root, "workspace");
+        await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(source, { recursive: true });
+        // Created against the alphabet: a disk that lists by creation or by hash gives another order.
+        const names = ["zz-last", "mm-middle", "aa-first", "kk", "bb", "yy", "cc", "xx", "dd", "ww"];
+        for (const name of names) {
+            await fs.writeFile(
+                path.join(source, `${name}.json`),
+                JSON.stringify({ ...RESOURCE_CONTENT, id: name, url: `${RESOURCE_CONTENT.url}-${name}` }),
+            );
+        }
+        await installLocalFolder({ name: "ordered.pkg", version: "1.0.0", path: source }, dest);
+        const index = JSON.parse(
+            await fs.readFile(path.join(dest, "node_modules", "ordered.pkg", ".index.json"), "utf8"),
+        ) as { files: { filename: string }[] };
+        expect(index.files.map((f) => f.filename)).toEqual(names.toSorted().map((n) => `${n}.json`));
+    });
+
     test("a file that is not JSON is an error, not a resource that silently is not there", async () => {
         await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
         await fs.mkdir(sourceDir, { recursive: true });

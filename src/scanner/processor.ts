@@ -6,7 +6,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtendedCache } from "../cache.js";
 import { FcmError, isMissingFile } from "../errors.js";
-import { fileExists } from "../fs/index.js";
+import { byName, fileExists } from "../fs/index.js";
 import type { IndexEntry, PackageJson, PatchReportSink } from "../types/index.js";
 import { parseIndex } from "./parser.js";
 
@@ -64,7 +64,10 @@ export const collectFromIndex = async (
             filePath,
             resourceType: file.resourceType,
             url: file.url,
-            version: file.version,
+            // An index need not say the version (it is optional there): the resource does. Left
+            // out, the version of the package would stand for it (pick.ts, versionOf) and the
+            // resource would answer for a version it is not.
+            version: file.version ?? (await versionIn(filePath)),
             kind: file.kind,
             type: file.type,
             indexVersion: index["index-version"],
@@ -73,6 +76,18 @@ export const collectFromIndex = async (
 
     if (missingCount > 0) return { result: { ok: false, reason: "missing-files" }, entries };
     return { result: { ok: true, count: entries.length }, entries };
+};
+
+// The version a resource file says, when the index does not. A file that cannot be read or is
+// not JSON says none here: the index stands, and reading the resource is where it fails
+// (READ_FAILED) — as it did before the file was looked into.
+const versionIn = async (filePath: string): Promise<string | undefined> => {
+    try {
+        const version = (JSON.parse(await fs.readFile(filePath, "utf-8")) as { version?: unknown } | null)?.version;
+        return typeof version === "string" ? version : undefined;
+    } catch {
+        return undefined;
+    }
 };
 
 /**
@@ -92,6 +107,9 @@ export const collectFromDirectory = async (dirPath: string, report: PatchReportS
         if (isMissingFile(error)) return entries;
         throw new FcmError("IO_FAILED", `Cannot read the folder ${dirPath}`, { cause: error });
     }
+    // By name, not as the disk lists them: two files of one url stand in the same order on
+    // every machine.
+    dirents.sort(byName);
     for (const dirent of dirents) {
         if (!dirent.isFile() || !dirent.name.endsWith(".json")) continue;
         if (dirent.name === "package.json" || dirent.name === ".index.json") continue;

@@ -150,6 +150,13 @@ describe("errors carry a stable code", () => {
         expect(isValidPackageRef("hl7.fhir.r4.core@")).toBe(false);
         expect(isValidPackageRef("hl7.fhir.r4.core@4.0.1")).toBe(true);
         expect(isValidPackageRef("@scope/pkg@1.0.0")).toBe(true);
+        // A scope with dots and a version with build metadata are names and versions; a range is not.
+        expect(parsePackageRef("@my.org/pkg@1.0.0+build.5")).toEqual({ name: "@my.org/pkg", version: "1.0.0+build.5" });
+        expect(isValidPackageRef("@my.org/pkg@1.0.0+build.5")).toBe(true);
+        const range = await caught(Promise.resolve().then(() => parsePackageRef("hl7.fhir.r4.core@^4.0.0")));
+        expect(range).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+        expect(String((range as Error).message)).toContain("a range");
+        expect(isValidPackageRef("hl7.fhir.r4.core@~4.0")).toBe(false);
         expect(isValidPackageRef("https://packages.test/a.tgz")).toBe(true);
     });
 

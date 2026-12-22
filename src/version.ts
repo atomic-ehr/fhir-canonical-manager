@@ -13,7 +13,13 @@
 const compareIds = (x: string, y: string): number => {
     const nx = /^\d+$/.test(x);
     const ny = /^\d+$/.test(y);
-    if (nx && ny) return Number(x) - Number(y);
+    // As numbers of any length: a build stamp of twenty digits is past what a double tells apart.
+    if (nx && ny) {
+        const a = BigInt(x);
+        const b = BigInt(y);
+        if (a === b) return 0;
+        return a < b ? -1 : 1;
+    }
     if (nx) return -1;
     if (ny) return 1;
     if (x === y) return 0;

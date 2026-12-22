@@ -45,6 +45,27 @@ Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong i
 - `flushCache()` forgets what `resolveMissing` remembered as absent: the next question asks the catalog
   again. `maxInstalls` is not given back.
 
+- **After review of the two commits above** (cgnq):
+  - The version of a resource is read from its file when the `.index.json` of its package does not
+    say it — before, such a resource took the version of its package, so `url|<its real version>`
+    was `NO_MATCH` and `url|<package version>` answered with it.
+  - Whether a dependency is there is asked of the packages, not of the candidates: a dependency that
+    is held and has no such url no longer lets another version of it answer (and
+    `outsideContext: "error"` no longer passes it). Two versions of one package are each walked by
+    their own manifest.
+  - `Config.resources` (the resources in memory of a manager) choose by `Config.choice` too.
+  - One context is one `outside-context` entry of `report()`, however its fields are ordered; an
+    entry is said in the index the choice was made over.
+  - A package without an index and the index written for a local folder list their files by name —
+    not in the order of the disk. The dependencies of a local package are in the cache key in the
+    order they are installed in.
+  - The query and fragment of a registry address are not in the cache key; a failed install is
+    `INSTALL_FAILED` with its `cause`, and the command (with the registry address) is neither in
+    the message nor printed.
+  - A package reference: a scope may have dots (`@my.org/pkg`), a version build metadata
+    (`1.0.0+build.5`); a range (`name@^1`) is refused by name. Versions with numbers longer than a
+    double are compared exactly.
+
 ## 0.0.38
 
 - `revision(): number` on every manager (FHIR-112): a number that grows each time what the manager answers

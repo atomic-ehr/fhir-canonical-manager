@@ -92,6 +92,34 @@ describe("Package Module", () => {
             expect(pkg.version).toBe("2.0.0");
         });
 
+        test("a failed install is INSTALL_FAILED with its cause — the registry address is not in the message and nothing is printed", async () => {
+            const printed: unknown[][] = [];
+            const original = console.error;
+            console.error = (...args: unknown[]) => {
+                printed.push(args);
+            };
+            let error: unknown;
+            try {
+                // Nothing listens there: the package manager fails, and its own message holds the command line.
+                await installPackages(
+                    ["no-such-fcm-package"],
+                    tempDir,
+                    "bun",
+                    "http://someone:s3cret-token@127.0.0.1:9/",
+                );
+            } catch (e) {
+                error = e;
+            } finally {
+                console.error = original;
+            }
+            expect((error as { code?: string }).code).toBe("INSTALL_FAILED");
+            expect((error as Error).message).toBe("Failed to install package no-such-fcm-package");
+            expect((error as Error).message).not.toContain("s3cret-token");
+            expect((error as Error).cause).toBeDefined();
+            expect(JSON.stringify(printed)).not.toContain("s3cret-token");
+            expect(printed).toEqual([]);
+        }, 60_000);
+
         test("should throw when no package manager available", async () => {
             // Create a test that simulates no package manager
             // This is hard to test without proper mocking

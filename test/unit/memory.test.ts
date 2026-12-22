@@ -289,6 +289,24 @@ describe("withMemoryResources: ids and readiness", () => {
 });
 
 describe("createCanonicalManager({ resources }): the disk manager with resources in memory", () => {
+    test("the resources choose by the settings of the manager (choice)", async () => {
+        const fs = await import("node:fs/promises");
+        const dir = "tmp/memory-resources-choice-test";
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+        try {
+            const resources = [sd(P, "1.0.0", { id: "p1" }), sd(P, "2.0.0", { id: "p2" })];
+            const lenient = CanonicalManager({ packages: [], workingDir: dir, resources });
+            await lenient.init();
+            expect((await lenient.resolveEntry(P)).version).toBe("2.0.0");
+            const strict = CanonicalManager({ packages: [], workingDir: dir, resources, choice: { several: "error" } });
+            await strict.init();
+            expect(isFcmError(await caught(strict.resolveEntry(P)), "AMBIGUOUS")).toBe(true);
+            expect((await strict.resolveEntry(P, { version: "1.0.0" })).version).toBe("1.0.0");
+        } finally {
+            await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+        }
+    });
+
     test("the resources are found first, after init, with no package installed", async () => {
         const fs = await import("node:fs/promises");
         const dir = "tmp/memory-resources-test";

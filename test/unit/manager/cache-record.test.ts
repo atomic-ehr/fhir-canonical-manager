@@ -101,11 +101,30 @@ describe("the record on disk", () => {
         const before = records(workingDir).toSorted();
         await (await built(workingDir, { registry: "https://someone:s3cret-token@other.test/pkgs/" })).destroy();
         expect(records(workingDir).toSorted()).toEqual(before);
+        // A token given in the query or the fragment of the address is not in the key either.
+        await (
+            await built(workingDir, { registry: "https://other.test/pkgs/?token=s3cret-query#s3cret-frag" })
+        ).destroy();
+        expect(records(workingDir).toSorted()).toEqual(before);
         for (const key of before) {
-            expect(await fs.readFile(path.join(workingDir, key, "index.v2.json"), "utf8")).not.toContain(
-                "s3cret-token",
-            );
+            const record = await fs.readFile(path.join(workingDir, key, "index.v2.json"), "utf8");
+            expect(record).not.toContain("s3cret");
         }
+    });
+
+    test("the dependencies of a local package are in the key in the order they are installed in", async () => {
+        const workingDir = dir();
+        const withDependencies = async (dependencies: string[]) => {
+            const m = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+            await m.init();
+            await m.addLocalPackage({ name: "record.a", version: "1.0.0", path: folder, dependencies });
+            await m.destroy();
+            return records(workingDir).length;
+        };
+        const one = await withDependencies(["dep.one@1.0.0", "dep.two@1.0.0"]);
+        expect(await withDependencies(["dep.one@1.0.0", "dep.two@1.0.0"])).toBe(one);
+        // Installed in another order the first of two versions of one package may be another.
+        expect(await withDependencies(["dep.two@1.0.0", "dep.one@1.0.0"])).toBeGreaterThan(one);
     });
 
     test("a registry that is not a url is an error of the configuration", async () => {

@@ -25,12 +25,18 @@ export type PickOptions = {
 };
 
 /**
- * The dependencies a package declares (`name → version`): `{}` when it declares none,
- * `undefined` when the manager does not hold the package. `exact` asks for the manifest of that
- * very version (the package a reference is written in); without it a dependency edge may be
- * answered by the one version of that package the manager holds.
+ * What a manager knows of its packages — all the rule asks of it.
+ *
+ * `dependenciesOf`: what that very version of a package declares (`name → version`): `{}` when
+ * it declares none, `undefined` when the manager does not hold that version — the manifest of
+ * another version is never an answer.
+ *
+ * `versionsOf`: the versions of a package the manager holds; none when it holds none.
  */
-export type DependenciesOf = (pkg: PackageId, exact: boolean) => Record<string, string> | undefined;
+export type Packages = {
+    dependenciesOf(pkg: PackageId): Record<string, string> | undefined;
+    versionsOf(name: string): readonly string[];
+};
 
 /** Where a package stands in the order its user named the packages; lower is earlier. */
 export type OrderOf = (pkg: PackageId | undefined) => number;
@@ -51,30 +57,48 @@ export type Choice = {
 /** The version of a resource: its own, or the version of its package when it has none. */
 export const versionOf = (entry: IndexEntry): string | undefined => entry.version ?? entry.package?.version;
 
+const keyOf = (pkg: PackageId): string => `${pkg.name}#${pkg.version}`;
+
 /**
- * Every package `context` depends on, directly or through its dependencies — breadth first,
- * each edge once by name and version: two packages that name two versions of a third give two
- * edges, and neither hides the other.
+ * Everything `context` depends on, directly or through its dependencies — breadth first.
+ *
+ * `edges`: the dependencies as they are written, each once by name and version — two packages
+ * that name two versions of a third give two edges, and neither hides the other. What a
+ * catalog is asked for (`rankCandidates`): a package named here may not be held.
+ *
+ * `held`: the packages of the manager those edges lead to, each walked by its own manifest. An
+ * edge leads to the version it names when that version is held — and then to no other, whether
+ * or not it has what is looked for. When it is not held (a range, or another version), the edge
+ * leads to every version of that package that is, and each is walked.
  */
-export function dependencyClosure(context: PackageId, dependenciesOf: DependenciesOf): PackageId[] {
-    const keyOf = (pkg: PackageId) => `${pkg.name}#${pkg.version}`;
-    const closure: PackageId[] = [];
-    const seen = new Set<string>([keyOf(context)]);
+export function dependencyClosure(context: PackageId, packages: Packages): { edges: PackageId[]; held: PackageId[] } {
+    const edges: PackageId[] = [];
+    const held: PackageId[] = [];
+    const seenEdges = new Set<string>([keyOf(context)]);
+    const seenHeld = new Set<string>([keyOf(context)]);
     let level: PackageId[] = [context];
     while (level.length > 0) {
         const next: PackageId[] = [];
         for (const pkg of level) {
-            for (const [name, version] of Object.entries(dependenciesOf(pkg, pkg === context) ?? {})) {
-                const dependency = { name, version };
-                if (seen.has(keyOf(dependency))) continue;
-                seen.add(keyOf(dependency));
-                closure.push(dependency);
-                next.push(dependency);
+            for (const [name, version] of Object.entries(packages.dependenciesOf(pkg) ?? {})) {
+                const edge = { name, version };
+                if (!seenEdges.has(keyOf(edge))) {
+                    seenEdges.add(keyOf(edge));
+                    edges.push(edge);
+                }
+                const versions = packages.versionsOf(name);
+                for (const target of versions.includes(version) ? [version] : versions) {
+                    const to = { name, version: target };
+                    if (seenHeld.has(keyOf(to))) continue;
+                    seenHeld.add(keyOf(to));
+                    held.push(to);
+                    next.push(to);
+                }
             }
         }
         level = next;
     }
-    return closure;
+    return { edges, held };
 }
 
 /**
@@ -89,8 +113,8 @@ export function rankCandidates<T extends { name: string; version: string }>(
     closure: readonly PackageId[],
     version: string | undefined,
 ): T[] {
-    const place = new Map(closure.map((pkg, i) => [`${pkg.name}#${pkg.version}`, i] as const));
-    const inClosure = (e: T): number => place.get(`${e.name}#${e.version}`) ?? Number.MAX_SAFE_INTEGER;
+    const place = new Map(closure.map((pkg, i) => [keyOf(pkg), i] as const));
+    const inClosure = (e: T): number => place.get(keyOf(e)) ?? Number.MAX_SAFE_INTEGER;
     const asked = (e: T): number => (version && e.version === version ? 1 : 0);
     const compare = compareBy(schemeOf(candidates.map((e) => e.version)));
     return [...candidates].sort(
@@ -119,7 +143,7 @@ function mostRecent(candidates: IndexEntry[], orderOf: OrderOf | undefined): Pic
 export function pickEntry(
     entries: readonly IndexEntry[],
     options: PickOptions | undefined,
-    dependenciesOf: DependenciesOf,
+    packages: Packages,
     orderOf?: OrderOf,
 ): Choice | undefined {
     let pool = [...entries];
@@ -138,24 +162,16 @@ export function pickEntry(
     if (own.length > 0) return among("own", own, false);
     // A package the manager does not hold (or holds in another version) says nothing of what it
     // depends on: its context is not known, and that is not "outside" it.
-    if (dependenciesOf(context, true) === undefined) return among("loaded", pool, false);
-    const within = new Set<IndexEntry>();
-    for (const dependency of dependencyClosure(context, dependenciesOf)) {
-        // The version the edge names if it is held, else the version of that package that is.
-        const named = pool.filter((e) => e.package?.name === dependency.name);
-        const exact = named.filter((e) => e.package?.version === dependency.version);
-        for (const entry of exact.length > 0 ? exact : named) within.add(entry);
-    }
-    if (within.size > 0) {
-        return among(
-            "dependencies",
-            pool.filter((e) => within.has(e)),
-            false,
-        );
-    }
+    if (packages.dependenciesOf(context) === undefined) return among("loaded", pool, false);
+    // Which packages the context reaches is asked of the packages, never of the candidates: a
+    // dependency that is held and has not the url does not let another version of it answer.
+    const reached = new Set(dependencyClosure(context, packages).held.map(keyOf));
+    const within = pool.filter((e) => e.package !== undefined && reached.has(keyOf(e.package)));
+    if (within.length > 0) return among("dependencies", within, false);
     return among("loaded", pool, true);
 }
 
+const idOf = (pkg: PackageId): PackageId => ({ name: pkg.name, version: pkg.version });
 const packageText = (pkg: PackageId | undefined): string => (pkg ? `${pkg.name}#${pkg.version}` : "no package");
 
 // The same JSON, whatever the order of its keys.
@@ -215,8 +231,10 @@ export async function settleChoice(
         said.push({
             kind: "outside-context",
             url,
-            context: { ...context },
-            ...(choice.entry.package ? { package: { ...choice.entry.package } } : {}),
+            // Name, then version, whatever the order the question wrote them in: one thing
+            // said is one entry of the report.
+            context: { name: context.name, version: context.version },
+            ...(choice.entry.package ? { package: idOf(choice.entry.package) } : {}),
             ...(chosenVersion !== undefined ? { version: chosenVersion } : {}),
         });
     }
@@ -237,8 +255,8 @@ export async function settleChoice(
             kind: "same-version",
             url,
             ...(chosenVersion !== undefined ? { version: chosenVersion } : {}),
-            packages: choice.tied.flatMap((e) => (e.package ? [{ ...e.package }] : [])),
-            ...(choice.entry.package ? { chosen: { ...choice.entry.package } } : {}),
+            packages: choice.tied.flatMap((e) => (e.package ? [idOf(e.package)] : [])),
+            ...(choice.entry.package ? { chosen: idOf(choice.entry.package) } : {}),
         });
     }
     return { entry: choice.entry, said };

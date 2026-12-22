@@ -5,15 +5,12 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtendedCache } from "../cache.js";
+import { byName } from "../fs/index.js";
 import { loadPackage, type ScanOptions } from "./package.js";
 
 export const loadPackagesIntoCache = async (cache: ExtendedCache, pwd: string, options: ScanOptions): Promise<void> => {
     const nodeModulesPath = path.join(pwd, "node_modules");
     // By name, not as the disk lists them: the order of the index is the same on every machine.
-    const byName = (a: { name: string }, b: { name: string }) => {
-        if (a.name < b.name) return -1;
-        return a.name > b.name ? 1 : 0;
-    };
     const entries = (await fs.readdir(nodeModulesPath, { withFileTypes: true })).sort(byName);
     const warnings: string[] = [];
 

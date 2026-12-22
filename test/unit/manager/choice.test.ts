@@ -20,7 +20,7 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
     const pkg = async (
         name: string,
         dependencies: string[] = [],
-        resource?: { version?: string; max?: string },
+        resource?: { version?: string; max?: string; indexed?: false },
     ): Promise<{ name: string; version: string; path: string; dependencies: string[] }> => {
         const folder = path.join(tmpRoot, "src", name);
         await fs.mkdir(folder, { recursive: true });
@@ -32,7 +32,8 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
                       resourceType: "StructureDefinition",
                       id: "Chosen",
                       url: U,
-                      ...(resource.version ? { version: resource.version } : {}),
+                      // `indexed: false` — an index that does not say the version its file has.
+                      ...(resource.version && resource.indexed !== false ? { version: resource.version } : {}),
                   },
               ]
             : [];
@@ -199,6 +200,21 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
         const mixed = await managerOf([one, twin, differs], { several: "errorIfDifferent" });
         expect(isFcmError(await caught(mixed.resolveEntry(U)), "AMBIGUOUS")).toBe(true);
         await mixed.destroy();
+    });
+
+    test("the version of a resource is read from its file when the index of the package does not say it", async () => {
+        const m = await managerOf([
+            await pkg("iv.silent", [], { version: "9.0.0", indexed: false }),
+            await pkg("iv.said", [], { version: "2.0.0" }),
+        ]);
+        // 9.0.0 is the newest — not "1.0.0", the version of the package that holds it.
+        const newest = await m.resolveEntry(U);
+        expect([newest.version, newest.package?.name]).toEqual(["9.0.0", "iv.silent"]);
+        expect((await m.resolveEntry(U, { version: "9.0.0" })).package?.name).toBe("iv.silent");
+        expect(((await m.resolve(U, { version: "9.0.0" })) as { version?: string }).version).toBe("9.0.0");
+        // The version of the package is not a version of the resource that says its own.
+        expect(isNotFound(await caught(m.resolveEntry(U, { version: "1.0.0" })))).toBe(true);
+        await m.destroy();
     });
 
     test("a misspelt choice is INVALID_CONFIG when the manager is made", () => {

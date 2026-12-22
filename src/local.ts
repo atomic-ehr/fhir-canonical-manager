@@ -1,7 +1,7 @@
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { FcmError } from "./errors.js";
-import { ensureDir, fileExists } from "./fs/index.js";
+import { byName, ensureDir, fileExists } from "./fs/index.js";
 import { isPathSpec, parsePackageRef } from "./manager/package-spec.js";
 import type { IndexFile, IndexFileEntry, LocalPackageConfig, PackageId } from "./types/index.js";
 
@@ -16,7 +16,8 @@ interface FhirResource {
 
 const generateIndexJson = async (targetPath: string): Promise<void> => {
     const files: IndexFileEntry[] = [];
-    const entries = await afs.readdir(targetPath, { withFileTypes: true });
+    // By name, not as the disk lists them: the index written is the same on every machine.
+    const entries = (await afs.readdir(targetPath, { withFileTypes: true })).sort(byName);
 
     for (const entry of entries) {
         if (!entry.isFile()) continue;
