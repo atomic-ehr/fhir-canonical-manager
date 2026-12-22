@@ -101,7 +101,8 @@ that imports a FHIR package from `node_modules` installs it itself.
 The `package.json` is written only when the install worked. One that is there and is not JSON, or
 whose `fcm` section has another shape (`packages` is a list of strings, `registry` a string,
 `packageManager` is `bun` or `npm`), is an error that names the field — never replaced, never read
-as "not set".
+as "not set". The default registry is for a `registry` that is not there: an empty one, or
+`--registry` with no address after it, is an error.
 
 Configuration is stored in `package.json`:
 ```json
@@ -308,7 +309,7 @@ Creates a new instance of the canonical manager.
 interface Config {
   packages: string[];               // FHIR packages to install (e.g., ["hl7.fhir.r4.core"])
   workingDir: string;               // Directory for packages and cache
-  registry?: string;                // NPM registry URL (optional)
+  registry?: string;                // NPM registry URL; left out — the default one, empty — INVALID_CONFIG
   dropCache?: boolean;              // Rebuild the cache instead of loading it from disk
   patches?: Partial<Patches>;       // Per-phase handler lists (see "Patches & defect handling")
   packageIndex?: PackageIndexMode;  // How to treat shipped .index.json files (default "use")

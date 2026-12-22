@@ -15,7 +15,11 @@ const withSlash = (registry: string): string => (registry.endsWith("/") ? regist
  */
 export async function initCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
-    const registry = typeof options.registry === "string" ? options.registry : undefined;
+    // `--registry` with no address after it (or an empty one) is not "the default registry".
+    if (options.registry !== undefined && (typeof options.registry !== "string" || options.registry.trim() === "")) {
+        throw new Error("--registry needs an address: fcm init <packages...> --registry <url>");
+    }
+    const registry = options.registry;
 
     const existing = await loadPackageJson();
     const packageJson = existing ?? { name: path.basename(process.cwd()), version: "1.0.0", type: "module" };

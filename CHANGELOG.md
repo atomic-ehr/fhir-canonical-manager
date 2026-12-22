@@ -102,6 +102,10 @@ Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong i
     `"packages": "keep-me"` wrote the list again without it.
   - After review: `fcm searchparam` gives the manager the `packageManager` of the section like the
     other commands — before, it dropped it, got another cache key and installed again.
+  - After review: a registry that is named and empty is an error, not the default registry taken
+    without a word — `Config.registry: ""` is `INVALID_CONFIG` when the manager is made,
+    `"fcm.registry": ""` and `fcm init --registry` with no address are errors of the CLI. The default
+    registry is for a field that is not there.
   - If your program imports a FHIR package from `node_modules` of the project, install it yourself:
     `fcm init` no longer does.
 

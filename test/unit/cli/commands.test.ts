@@ -115,6 +115,8 @@ describe("the fcm section of the package.json", () => {
         [{ packages: "keep-me" }, '"fcm.packages" is not a list of strings'],
         [{ packages: ["a", 1] }, '"fcm.packages" is not a list of strings'],
         [{ packages: [], registry: 5 }, '"fcm.registry" is not a string'],
+        [{ packages: [], registry: "" }, '"fcm.registry" is empty'],
+        [{ packages: [], registry: "  " }, '"fcm.registry" is empty'],
         [{ packages: [], packageManager: "yarn" }, '"fcm.packageManager" is not one of bun, npm'],
     ];
 
@@ -164,6 +166,28 @@ describe("the fcm section of the package.json", () => {
 });
 
 describe("fcm init", () => {
+    test("a registry named and empty is an error, on the command line and in the file: nothing is installed or written", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            for (const args of [
+                ["./a.tgz", "--registry"],
+                ["./a.tgz", "--registry", ""],
+                ["./a.tgz", "--registry", "  "],
+            ]) {
+                const { error } = await failing(() => initCommand(args));
+                expect(String((error as Error)?.message)).toContain("--registry needs an address");
+            }
+            expect(fs.readdirSync(".").toSorted()).toEqual(["a.tgz"]);
+
+            const before = JSON.stringify({ name: "mine", fcm: { packages: ["./a.tgz"], registry: "" } });
+            fs.writeFileSync("package.json", before);
+            const { error } = await failing(() => initCommand([]));
+            expect(String((error as Error)?.message)).toContain('"fcm.registry" is empty');
+            expect(fs.readFileSync("package.json", "utf8")).toBe(before);
+            expect(fs.readdirSync(".").toSorted()).toEqual(["a.tgz", "package.json"]);
+        });
+    }, 60_000);
+
     test("the manager works in the folder of the CLI: the README.md of the project is not written", async () => {
         await changeWorkDir(dir(), async () => {
             archive("a.tgz");

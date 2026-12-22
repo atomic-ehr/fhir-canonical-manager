@@ -127,6 +127,18 @@ describe("the record on disk", () => {
         expect(await withDependencies(["dep.two@1.0.0", "dep.one@1.0.0"])).toBeGreaterThan(one);
     });
 
+    test("a registry named and empty is an error, not the default registry", () => {
+        for (const registry of ["", "   "]) {
+            let error: unknown;
+            try {
+                CanonicalManager({ packages: [], workingDir: dir(), registry });
+            } catch (e) {
+                error = e;
+            }
+            expect(error).toMatchObject({ code: "INVALID_CONFIG" });
+        }
+    });
+
     test("a registry that is not a url is an error of the configuration", async () => {
         const m = CanonicalManager({ packages: [], workingDir: dir(), registry: "not a url" });
         await expect(m.init()).rejects.toMatchObject({ code: "INVALID_CONFIG" });

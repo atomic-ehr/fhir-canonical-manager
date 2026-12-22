@@ -414,8 +414,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     };
 
     // Ensure registry URL ends with /
+    // The default is for a registry that is not named. One named and empty is an error, not
+    // the public registry taken without a word.
     let registry = DEFAULT_REGISTRY;
-    if (config.registry) {
+    if (config.registry !== undefined) {
+        if (typeof config.registry !== "string" || config.registry.trim() === "") {
+            throw new FcmError("INVALID_CONFIG", "Config.registry is empty — name a registry or leave it out");
+        }
         registry = config.registry.endsWith("/") ? config.registry : `${config.registry}/`;
     }
 

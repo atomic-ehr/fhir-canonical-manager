@@ -189,6 +189,10 @@ const checkFcmSection = (packageJson: Record<string, unknown>, where: string): v
     if (registry !== undefined && typeof registry !== "string") {
         throw new Error(`${where}: "fcm.registry" is not a string`);
     }
+    // An empty address is not "the default one": the default is for a field that is not there.
+    if (typeof registry === "string" && registry.trim() === "") {
+        throw new Error(`${where}: "fcm.registry" is empty — name a registry or leave the field out`);
+    }
     if (packageManager !== undefined && !PACKAGE_MANAGERS.includes(packageManager as PackageManager)) {
         throw new Error(`${where}: "fcm.packageManager" is not one of ${PACKAGE_MANAGERS.join(", ")}`);
     }

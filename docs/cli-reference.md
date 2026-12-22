@@ -33,13 +33,13 @@ fcm init [packages...] [options]
 #### Options
 | Option | Description |
 |--------|-------------|
-| `--registry <url>` | Custom NPM registry URL |
+| `--registry <url>` | Custom NPM registry URL. Without an address after it — an error, not the default registry |
 
 #### Behavior
 1. Reads `package.json` of the current folder. None — a minimal one is made. One that is there and
    cannot be read, is not a JSON object, or whose `fcm` section has another shape (`packages` — a
-   list of strings, `registry` — a string, `packageManager` — `bun` or `npm`) is an error that
-   names the field: it is never replaced. The same check holds for every command.
+   list of strings, `registry` — a string that is not empty, `packageManager` — `bun` or `npm`)
+   is an error that names the field: it is never replaced. The same check holds for every command.
 2. The list is the `fcm.packages` of the file, in its order, then the packages named on the command
    line that are new.
 3. The manager installs and indexes the list — the same way a program gets it (`registry`,
