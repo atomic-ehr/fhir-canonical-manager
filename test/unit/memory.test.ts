@@ -115,6 +115,30 @@ describe("createMemoryManager: a canonical manager over resources in memory", ()
         expect(new Set(ids).size).toBe(ids.length);
     });
 
+    test("a resource read is the resource that was given: its own id, or none", async () => {
+        const m = createMemoryManager({
+            packages: [
+                {
+                    name: "ids.ig",
+                    version: "1.0.0",
+                    resources: [
+                        { resourceType: "StructureDefinition", id: "same", url: "urn:one" },
+                        { resourceType: "StructureDefinition", id: "same", url: "urn:two" },
+                        { resourceType: "StructureDefinition", url: "urn:none" },
+                    ],
+                },
+            ],
+        });
+        const one = await m.resolveEntry("urn:one");
+        const two = await m.resolveEntry("urn:two");
+        // Two resources may share an id; the entries that read them do not.
+        expect(one.id).not.toBe(two.id);
+        expect([(await m.read(one)).id, (await m.read(two)).id]).toEqual(["same", "same"]);
+        expect((await m.read(one)).id).not.toBe(one.id);
+        expect("id" in (await m.resolve("urn:none"))).toBe(false);
+        expect((await m.search({ url: "urn:two" })).map((r) => r.id)).toEqual(["same"]);
+    });
+
     test("read gives a copy: changing it does not change the manager", async () => {
         const m = manager();
         const first = await m.resolve(P);

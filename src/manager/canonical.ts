@@ -945,52 +945,40 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return read(entry);
     };
 
-    // The resource of an entry as its package holds it, patches applied — without the
-    // reference id `read` puts in: two packages that hold the same resource hold the same JSON.
-    const contentIn = async (record: ExtendedCache, entry: IndexEntry): Promise<unknown> => {
-        const metadata = record.referenceManager.get(entry.id);
-        if (!metadata) throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${entry.id}`);
+    // The resource of an entry as its package holds it, patches applied. Nothing of the index
+    // is written over it: its id is the id of the resource, and two packages that hold the
+    // same resource hold the same JSON.
+    const contentIn = async (record: ExtendedCache, reference: Reference): Promise<Resource> => {
+        const metadata = record.referenceManager.get(reference.id);
+        if (!metadata) throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${reference.id}`);
         let parsed: Resource;
         try {
             parsed = JSON.parse(await afs.readFile(metadata.filePath, "utf-8")) as Resource;
         } catch (err) {
             throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
         }
+        // The index is how the resource was found: a file that is another kind of resource is
+        // not the one that was asked for.
+        if (parsed?.resourceType !== metadata.resourceType) {
+            throw new FcmError(
+                "READ_FAILED",
+                `${metadata.filePath} is a ${String(parsed?.resourceType)}, the index of ${metadata.packageName}#${metadata.packageVersion} says ${metadata.resourceType}`,
+            );
+        }
         const pkg = { name: metadata.packageName, version: metadata.packageVersion };
-        return applyPatches(effectivePatches.fhirResource, pkg, parsed, reportSink) ?? parsed;
+        let patched: Resource | null;
+        try {
+            patched = applyPatches(effectivePatches.fhirResource, pkg, parsed, reportSink);
+        } catch (err) {
+            throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
+        }
+        return patched ?? parsed;
     };
 
     const read = async (reference: Reference): Promise<Resource> => {
         await settled();
         ensureInitialized();
-
-        const metadata = cache.referenceManager.get(reference.id);
-        if (!metadata) {
-            throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${reference.id}`);
-        }
-
-        try {
-            const content = await afs.readFile(metadata.filePath, "utf-8");
-            const parsed = JSON.parse(content);
-
-            let resource: Resource = {
-                ...parsed,
-                id: reference.id,
-                resourceType: reference.resourceType,
-            };
-
-            const result = applyPatches(
-                effectivePatches.fhirResource,
-                { name: metadata.packageName, version: metadata.packageVersion },
-                resource,
-                reportSink,
-            );
-            if (result) resource = result;
-
-            return resource;
-        } catch (err) {
-            throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
-        }
+        return contentIn(cache, reference);
     };
 
     type EntryFilter = { kind?: string; url?: string; type?: string; version?: string; package?: PackageId };

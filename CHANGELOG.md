@@ -45,6 +45,13 @@ Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong i
 - `flushCache()` forgets what `resolveMissing` remembered as absent: the next question asks the catalog
   again. `maxInstalls` is not given back.
 
+- **A resource read has its own `id`** — **breaking**. `read`, `resolve` and `search` used to write
+  the id of the index entry over the `id` of the resource (and the entry's `resourceType` over the
+  file's); the FHIR id was lost. Now the answer is the resource its package holds, patches applied:
+  `resource.id` is what the file says, or nothing; `entry.id` stays the manager's opaque name for
+  the entry and is what `read` takes. `Resource` no longer extends `Reference` (`id` is optional).
+  A file that is another kind of resource than the index says is `READ_FAILED`. The same for
+  `createMemoryManager`: a resource is answered as it was given.
 - **After review of the two commits above** (cgnq):
   - The version of a resource is read from its file when the `.index.json` of its package does not
     say it — before, such a resource took the version of its package, so `url|<its real version>`

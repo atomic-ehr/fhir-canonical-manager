@@ -2,6 +2,11 @@
  * Core public API types for FHIR Canonical Manager
  */
 
+/**
+ * What `read` is given: the id of an entry of the index. The id is the manager's own name for
+ * one resource of one package — never the `id` of the FHIR resource, which two resources may
+ * share and one may lack.
+ */
 export interface Reference {
     id: string;
     resourceType: string;
@@ -24,7 +29,14 @@ export interface IndexEntry extends Reference {
     package?: PackageId;
 }
 
-export interface Resource extends Reference {
+/**
+ * A FHIR resource as its package holds it (patches applied). Its `id` is the id of the
+ * resource — what the file says, or nothing; the id of the index entry it was read by is on
+ * the entry, not here.
+ */
+export interface Resource {
+    resourceType: string;
+    id?: string;
     url?: string;
     version?: string;
     [key: string]: any;

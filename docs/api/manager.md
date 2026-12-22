@@ -127,13 +127,14 @@ const patient = await manager.resolve(
 
 ### `read(reference: Reference): Promise<Resource>`
 
-Reads a resource by its reference ID.
+Reads a resource by the entry that found it. The answer is the resource its package holds,
+patches applied — its `id` is the id of the FHIR resource (or none), not the id of the entry.
+A file that is another kind of resource than the index says is `READ_FAILED`.
 
 ```typescript
-const resource = await manager.read({
-  id: 'sha256-hash-id',
-  resourceType: 'StructureDefinition'
-});
+const entry = await manager.resolveEntry('http://hl7.org/fhir/StructureDefinition/Patient');
+const resource = await manager.read(entry);
+resource.id;   // "Patient" — entry.id is the manager's own name for the entry
 ```
 
 ### `searchEntries(params): Promise<IndexEntry[]>`

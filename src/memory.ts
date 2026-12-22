@@ -78,8 +78,6 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     const choiceSettings = checkedChoice(config.choice);
     const byUrl = new Map<string, IndexEntry[]>();
     const byId = new Map<string, Held>();
-    // The id each resource was given with (or none): `read` answers the reference id instead.
-    const givenIds = new Map<string, unknown>();
     const all: IndexEntry[] = [];
     let seq = 0;
     const packageJsons = new Map<PackageName, PackageJson>();
@@ -122,8 +120,9 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             };
             // A copy of its own: who changes the resource it gave changes nothing here — the
             // revision of a memory manager never moves, so its answers must not either.
-            byId.set(refId, { entry, resource: { ...structuredClone(raw), id: refId, resourceType } as Resource });
-            givenIds.set(refId, raw.id);
+            // The resource is kept as it was given: its id is its own (or none), the reference
+            // id is on the entry.
+            byId.set(refId, { entry, resource: structuredClone(raw) as Resource });
             all.push(entry);
             if (entry.url) {
                 const list = byUrl.get(entry.url) ?? [];
@@ -160,11 +159,13 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
     const resolveEntry = async (url: string, options?: LookupOptions): Promise<IndexEntry> => {
         const found = choose(url, options);
         if (found) {
-            // The resource as it was given, without the reference id `read` puts in.
-            const settled = await settleChoice(url, options, found, choiceSettings, async (entry) => {
-                const { id: _id, ...content } = byId.get(entry.id)?.resource ?? { id: "" };
-                return { ...content, id: givenIds.get(entry.id) };
-            });
+            const settled = await settleChoice(
+                url,
+                options,
+                found,
+                choiceSettings,
+                async (entry) => byId.get(entry.id)?.resource,
+            );
             for (const entry of settled.said) said.set(JSON.stringify(entry), entry);
             return entryCopy(settled.entry);
         }

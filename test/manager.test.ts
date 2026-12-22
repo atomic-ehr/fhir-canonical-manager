@@ -97,7 +97,9 @@ describe("CanonicalManager", () => {
         const resource = await manager.read(entry);
 
         expect(resource).toBeDefined();
-        expect(resource.id).toBe(entry.id);
+        // The id of the resource is its own — the id of the entry is the manager's name for it.
+        expect(resource.id).toBe("Patient");
+        expect(resource.id).not.toBe(entry.id);
         expect(resource.resourceType).toBe(entry.resourceType);
         // Should have FHIR resource properties
         expect(resource.url).toBeTruthy();

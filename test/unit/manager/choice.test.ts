@@ -217,6 +217,45 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
         await m.destroy();
     });
 
+    test("a resource read is the resource of the file: its own id, not the id of the index entry", async () => {
+        const held = await pkg("id.held", [], { version: "1.0.0" });
+        // A second resource of the package: no id of its own (an index entry must name one).
+        const U2 = `${U}-without-id`;
+        await fs.writeFile(
+            path.join(held.path, "StructureDefinition-NoId.json"),
+            JSON.stringify({ resourceType: "StructureDefinition", url: U2, version: "1.0.0" }),
+        );
+        // A third the index calls a StructureDefinition and the file does not.
+        const U3 = `${U}-other-kind`;
+        await fs.writeFile(
+            path.join(held.path, "StructureDefinition-Other.json"),
+            JSON.stringify({ resourceType: "ValueSet", id: "Other", url: U3 }),
+        );
+        const index = JSON.parse(await fs.readFile(path.join(held.path, ".index.json"), "utf-8"));
+        index.files.push(
+            { filename: "StructureDefinition-NoId.json", resourceType: "StructureDefinition", id: "NoId", url: U2 },
+            { filename: "StructureDefinition-Other.json", resourceType: "StructureDefinition", id: "Other", url: U3 },
+        );
+        await fs.writeFile(path.join(held.path, ".index.json"), JSON.stringify(index));
+        const m = await managerOf([held]);
+
+        const entry = await m.resolveEntry(U);
+        const resource = await m.read(entry);
+        expect(resource.id).toBe("Chosen");
+        expect(entry.id).not.toBe("Chosen");
+        expect((await m.resolve(U)).id).toBe("Chosen");
+        expect((await m.search({ url: U })).map((r) => r.id)).toEqual(["Chosen"]);
+        // No id in the file is no id in the answer — the entry still reads it.
+        const without = await m.resolve(U2);
+        expect("id" in without).toBe(false);
+        expect(without.url).toBe(U2);
+        // The index is how a resource is found: a file of another kind is not what was asked for.
+        const other = await caught(m.resolve(U3));
+        expect(isFcmError(other, "READ_FAILED")).toBe(true);
+        expect(String((other as Error).message)).toContain("is a ValueSet");
+        await m.destroy();
+    });
+
     test("a misspelt choice is INVALID_CONFIG when the manager is made", () => {
         expect(() =>
             CanonicalManager({ packages: [], workingDir: dir(), choice: { several: "first" as never } }),

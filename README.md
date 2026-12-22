@@ -689,12 +689,19 @@ definition does not exist".
 
 ### `read(reference): Promise<Resource>`
 
-Reads a resource using its reference.
+Reads a resource using its reference — the entry `resolveEntry` or `searchEntries` gave.
 
 ```typescript
 const entry = await manager.resolveEntry(url);
 const resource = await manager.read(entry);
+entry.id;      // the manager's own name for this resource of this package — opaque
+resource.id;   // the id of the FHIR resource, as its file says it ("Patient"), or none
 ```
+
+The resource is the one its package holds, patches applied: nothing of the index is written over
+it. `entry.id` is not `resource.id` — two resources may share a FHIR id and one may have none, so
+it cannot name an entry. A file that is another kind of resource than the index says is
+`READ_FAILED`.
 
 ### `search(params): Promise<Resource[]>`
 
@@ -1319,7 +1326,7 @@ try {
 
 ```typescript
 interface Reference {
-    id: string;              // Opaque identifier
+    id: string;              // The manager's name for an entry — opaque, not the FHIR id
     resourceType: string;    // FHIR resource type
 }
 
@@ -1337,7 +1344,9 @@ interface IndexEntry extends Reference {
     package?: PackageId;   // Source package
 }
 
-interface Resource extends Reference {
+interface Resource {
+    resourceType: string;  // FHIR resource type
+    id?: string;           // The id of the FHIR resource, as its file says it — or none
     url?: string;          // Canonical URL
     version?: string;      // Resource version
     [key: string]: any;    // Other FHIR properties

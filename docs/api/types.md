@@ -59,11 +59,13 @@ Resource reference for reading.
 
 ```typescript
 interface Reference {
-  id: string;              // Reference ID (SHA256 hash)
-  resourceType?: string;   // Optional resource type hint
-  package?: PackageId;     // Optional package constraint
+  id: string;              // The id of an index entry — the manager's own name, opaque
+  resourceType: string;    // FHIR resource type
 }
 ```
+
+`id` here is never the `id` of the FHIR resource: two resources may share a FHIR id and one may
+have none. `read(entry)` answers the resource with its own id.
 
 ### `PackageId`
 
