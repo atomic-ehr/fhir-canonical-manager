@@ -1,7 +1,7 @@
 import * as afs from "node:fs";
 import * as Path from "node:path";
 import { cacheRecordPaths, settingsKeyPart } from "../src/cache";
-import { DEFAULT_REGISTRY } from "../src/constants";
+import { CLI_WORKING_DIR, DEFAULT_REGISTRY } from "../src/constants";
 import type { PackageManager } from "../src/types";
 
 export const catchConsole = async (action: () => Promise<void>): Promise<string[]> => {
@@ -37,6 +37,9 @@ export const writePackage = async (content: any) => {
     afs.writeFileSync("package.json", JSON.stringify(content, null, 2));
 };
 
+// Where the commands of the CLI keep the manager's files: its folder inside the project.
+const cliWorkingDir = () => Path.join(process.cwd(), CLI_WORKING_DIR);
+
 // The key of the record a manager with the default settings builds over these packages.
 const keyParts = (packages: string[]) => [
     ...packages,
@@ -45,7 +48,7 @@ const keyParts = (packages: string[]) => [
 
 export const writeNpmPackageJson = async (packageManager: PackageManager, packages: string[], content: any) => {
     const { npmPackagePath, npmRootPackageJsonFile } = cacheRecordPaths(
-        process.cwd(),
+        cliWorkingDir(),
         packageManager,
         keyParts(packages),
     );
@@ -59,7 +62,7 @@ export const writeCacheIndex = async (packageManager: PackageManager, packages: 
         cacheIndexFile: cacheIndex,
         cacheRecordPath,
         cacheKey,
-    } = cacheRecordPaths(process.cwd(), packageManager, keyParts(packages));
+    } = cacheRecordPaths(cliWorkingDir(), packageManager, keyParts(packages));
     // No lock file is written beside the record, so the record names none.
     content.cacheKey = cacheKey; // Required for cache validation
     afs.mkdirSync(cacheRecordPath, { recursive: true });

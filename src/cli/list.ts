@@ -19,7 +19,7 @@ export async function listCommand(args: string[]): Promise<void> {
     }
 
     const config = getConfigFromPackageJson(packageJson);
-    const manager = CanonicalManager(config as any);
+    const manager = CanonicalManager(config);
     await manager.init();
 
     try {

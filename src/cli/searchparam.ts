@@ -44,11 +44,7 @@ Examples:
     }
 
     const config = getConfigFromPackageJson(packageJson);
-    const manager = CanonicalManager({
-        packages: config.packages || [],
-        registry: config.registry,
-        workingDir: config.workingDir || process.cwd(),
-    });
+    const manager = CanonicalManager(config);
 
     await manager.init();
 

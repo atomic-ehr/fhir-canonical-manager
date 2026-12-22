@@ -29,7 +29,7 @@ export async function resolveCommand(args: string[]): Promise<void> {
     }
 
     const config = getConfigFromPackageJson(packageJson);
-    const manager = CanonicalManager(config as any);
+    const manager = CanonicalManager(config);
     await manager.init();
 
     try {

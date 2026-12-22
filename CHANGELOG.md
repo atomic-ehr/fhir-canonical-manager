@@ -93,6 +93,17 @@ Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong i
     cannot be read, an ambiguous question) is printed with its own message.
   - `fcm --version` is the version of the package; a package.json of fcm that cannot be read is an
     error — before, the answer was a made-up `0.0.3`.
+  - After review: the commands work in `.fcm/` of the project, not in the project folder itself
+    — before, the manager wrote its cache folders into the project root and appended its list of
+    caches to the project's `README.md`. Add `.fcm/` to `.gitignore`; a cache built by an older
+    `fcm` in the project root is not read (remove the 64-character folders, `archives/`, `locals/`).
+  - After review: an `fcm` section of another shape is an error that names the field
+    (`"fcm.packages" is not a list of strings`) — before, `fcm init ./pkg.tgz` over
+    `"packages": "keep-me"` wrote the list again without it.
+  - After review: `fcm searchparam` gives the manager the `packageManager` of the section like the
+    other commands — before, it dropped it, got another cache key and installed again.
+  - If your program imports a FHIR package from `node_modules` of the project, install it yourself:
+    `fcm init` no longer does.
 
 ## 0.0.38
 

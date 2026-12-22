@@ -92,10 +92,16 @@ fcm init hl7.fhir.r4.core --registry https://packages.simplifier.net
 fcm init
 ```
 
-The packages are installed and indexed by the manager, the way a program gets them — into the folder
-of the manager (see "Directory Structure"), with the `registry` and `packageManager` of the `fcm`
-section; nothing is added to `node_modules` or `dependencies` of the project. The `package.json` is
-written only when that worked. One that is there and is not JSON is an error, never replaced.
+The packages are installed and indexed by the manager, the way a program gets them, with the
+`registry` and `packageManager` of the `fcm` section. Every command works in one folder of its own
+inside the project, `.fcm/` (see "Directory Structure") — add it to `.gitignore`. Nothing else of the
+project is written: not its `node_modules`, not its `dependencies`, not its `README.md`. A program
+that imports a FHIR package from `node_modules` installs it itself.
+
+The `package.json` is written only when the install worked. One that is there and is not JSON, or
+whose `fcm` section has another shape (`packages` is a list of strings, `registry` a string,
+`packageManager` is `bun` or `npm`), is an error that names the field — never replaced, never read
+as "not set".
 
 Configuration is stored in `package.json`:
 ```json
@@ -1133,7 +1139,8 @@ Returns full IndexEntry objects as JSON array.
 
 ## Directory Structure
 
-After initialization, the working directory contains:
+After initialization, the working directory (`Config.workingDir`; for the CLI — `.fcm/` in the
+project) contains:
 
 ```
 workingDir/
@@ -1147,8 +1154,12 @@ workingDir/
 │               ├── .index.json   # FHIR resource index
 │               └── *.json        # FHIR resources
 ├── archives/<sha256>.tgz     # the bytes of every archive that was added
-└── locals/<sha256>/          # the files of every local folder that was added
+├── locals/<sha256>/          # the files of every local folder that was added
+└── README.md                 # the cache folders and their packages, written by the manager
 ```
+
+The working directory belongs to the manager: it writes a `README.md` there. Do not point
+`workingDir` at the root of a project.
 
 Nothing is installed into `node_modules` of your project, and none of these folders is edited by
 hand: `flushCache()` and `init()` rebuild them.

@@ -37,12 +37,14 @@ fcm init [packages...] [options]
 
 #### Behavior
 1. Reads `package.json` of the current folder. None — a minimal one is made. One that is there and
-   cannot be read, or is not a JSON object, is an error: it is never replaced.
+   cannot be read, is not a JSON object, or whose `fcm` section has another shape (`packages` — a
+   list of strings, `registry` — a string, `packageManager` — `bun` or `npm`) is an error that
+   names the field: it is never replaced. The same check holds for every command.
 2. The list is the `fcm.packages` of the file, in its order, then the packages named on the command
    line that are new.
 3. The manager installs and indexes the list — the same way a program gets it (`registry`,
-   `packageManager` of the `fcm` section), into its own folder under the current one. Nothing is
-   added to `node_modules` or `dependencies` of the project.
+   `packageManager` of the `fcm` section), into `.fcm/` of the current folder. Nothing is added to
+   `node_modules` or `dependencies` of the project, and its `README.md` is not written.
 4. Only then `package.json` is written. Packages that do not install leave it as it was, and the
    error is the error of the install.
 
@@ -309,8 +311,13 @@ if (!packageJson?.fcm?.packages) {
 
 The CLI reads and writes:
 - `package.json` - the `fcm` section: `packages`, `registry`, `packageManager`
-- `<cache key>/` - one folder per list of packages and settings: `index.json` and `node/` (where the
-  package manager installs, with its lock file)
-- `archives/`, `locals/` - the bytes of the archives and local folders that were added
+- `.fcm/` - the working folder of the manager, the same for every command (add it to `.gitignore`):
+  - `<cache key>/` - one folder per list of packages and settings: `index.json` and `node/` (where
+    the package manager installs, with its lock file)
+  - `archives/`, `locals/` - the bytes of the archives and local folders that were added
+  - `README.md` - the cache folders and their packages, written by the manager
+
+Every command builds the manager from the same configuration (`getConfigFromPackageJson`), so what
+`fcm init` built is what `fcm list`, `search`, `resolve` and `searchparam` read.
 
 See "Directory Structure" in the README.

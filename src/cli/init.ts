@@ -8,8 +8,8 @@ const withSlash = (registry: string): string => (registry.endsWith("/") ? regist
 /**
  * `fcm init [packages...] [--registry url]`: the packages are installed and indexed by the
  * manager — the same way a program gets them (`Config.packages`, `registry`, `packageManager`
- * of the `fcm` section), into the folder of the manager, not into `node_modules` of the
- * project. The package.json is written only when that worked: a list that does not install
+ * of the `fcm` section), into the folder of the CLI inside the project (`.fcm`), not into
+ * `node_modules` of the project. The package.json is written only when that worked: a list that does not install
  * is not left behind. A package.json that is there and cannot be read is an error
  * (`loadPackageJson`), never replaced.
  */
@@ -19,8 +19,9 @@ export async function initCommand(args: string[]): Promise<void> {
 
     const existing = await loadPackageJson();
     const packageJson = existing ?? { name: path.basename(process.cwd()), version: "1.0.0", type: "module" };
+    // The shape of the section is checked by loadPackageJson: a list that is there is a list.
     const fcm = { ...(packageJson.fcm ?? {}) };
-    const listed: string[] = Array.isArray(fcm.packages) ? fcm.packages : [];
+    const listed: string[] = fcm.packages ?? [];
 
     if (positional.length === 0 && listed.length === 0) {
         console.error("Error: No packages specified");
@@ -40,7 +41,7 @@ export async function initCommand(args: string[]): Promise<void> {
     const next = { ...packageJson, fcm };
 
     console.log("Installing FHIR packages and building the index...");
-    const manager = CanonicalManager(getConfigFromPackageJson(next) as any);
+    const manager = CanonicalManager(getConfigFromPackageJson(next));
     let installed: { name: string; version: string }[];
     try {
         await manager.init();

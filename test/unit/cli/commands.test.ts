@@ -3,9 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { isFcmError } from "../../../src";
-import { loadPackageJson, readVersion } from "../../../src/cli/index";
+import { getConfigFromPackageJson, loadPackageJson, readVersion } from "../../../src/cli/index";
 import { initCommand } from "../../../src/cli/init";
+import { listCommand } from "../../../src/cli/list";
 import { resolveCommand } from "../../../src/cli/resolve";
+import { searchParamCommand } from "../../../src/cli/searchparam";
 import { catchConsole, changeWorkDir, tarOf } from "../../utils";
 
 // The commands of the CLI say what went wrong (FHIR-110, 49): nothing is made up, nothing
@@ -106,7 +108,99 @@ describe("the package.json of the project", () => {
     });
 });
 
+describe("the fcm section of the package.json", () => {
+    const sections: [unknown, string][] = [
+        ["keep-me", '"fcm" is not an object'],
+        [["a"], '"fcm" is not an object'],
+        [{ packages: "keep-me" }, '"fcm.packages" is not a list of strings'],
+        [{ packages: ["a", 1] }, '"fcm.packages" is not a list of strings'],
+        [{ packages: [], registry: 5 }, '"fcm.registry" is not a string'],
+        [{ packages: [], packageManager: "yarn" }, '"fcm.packageManager" is not one of bun, npm'],
+    ];
+
+    test("a field of another shape is an error that names it, for every command", async () => {
+        await changeWorkDir(dir(), async () => {
+            for (const [fcm, message] of sections) {
+                fs.writeFileSync("package.json", JSON.stringify({ name: "mine", fcm }));
+                await expect(loadPackageJson()).rejects.toThrow(message);
+            }
+            fs.writeFileSync("package.json", JSON.stringify({ name: "mine" }));
+            expect(await loadPackageJson()).toEqual({ name: "mine" });
+        });
+    });
+
+    test("fcm init does not write over a list it could not read", async () => {
+        await changeWorkDir(dir(), async () => {
+            const mine = JSON.stringify({ name: "mine", fcm: { packages: "keep-me" } });
+            fs.writeFileSync("package.json", mine);
+            archive("a.tgz");
+
+            const { error } = await failing(() => initCommand(["./a.tgz"]));
+
+            expect(String((error as Error)?.message)).toContain('"fcm.packages" is not a list of strings');
+            expect(fs.readFileSync("package.json", "utf-8")).toBe(mine);
+            expect(fs.existsSync(".fcm")).toBe(false);
+        });
+    }, 60_000);
+
+    test("every command gives the manager the same configuration: the section, and the folder of the CLI", async () => {
+        await changeWorkDir(dir(), async () => {
+            const config = getConfigFromPackageJson({
+                fcm: { packages: ["a"], registry: "https://r.test/", packageManager: "npm" },
+            });
+            expect(config).toEqual({
+                packages: ["a"],
+                registry: "https://r.test/",
+                packageManager: "npm",
+                workingDir: path.join(process.cwd(), ".fcm"),
+            });
+            // What the section does not say is not set: the manager has its own defaults.
+            expect(getConfigFromPackageJson({})).toEqual({
+                packages: [],
+                workingDir: path.join(process.cwd(), ".fcm"),
+            });
+        });
+    });
+});
+
 describe("fcm init", () => {
+    test("the manager works in the folder of the CLI: the README.md of the project is not written", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            await catchConsole(() => initCommand(["./a.tgz"]));
+
+            expect(fs.existsSync("README.md")).toBe(false);
+            expect(fs.readdirSync(".").toSorted()).toEqual([".fcm", "a.tgz", "package.json"]);
+            expect(fs.existsSync(path.join(".fcm", "archives"))).toBe(true);
+        });
+
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            fs.writeFileSync("README.md", "# My project\n");
+            await catchConsole(() => initCommand(["./a.tgz"]));
+            await catchConsole(() => listCommand([]));
+
+            expect(fs.readFileSync("README.md", "utf-8")).toBe("# My project\n");
+        });
+    }, 60_000);
+
+    test("the commands after init find what init built: one cache, with the package manager of the section", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            fs.writeFileSync("package.json", JSON.stringify({ name: "mine", fcm: { packageManager: "npm" } }));
+            await catchConsole(() => initCommand(["./a.tgz"]));
+            const caches = () => fs.readdirSync(".fcm").filter((name) => /^[a-f0-9]{64}$/.test(name));
+            const built = caches();
+            expect(built).toHaveLength(1);
+
+            await catchConsole(() => searchParamCommand(["Patient"]));
+            await catchConsole(() => listCommand([]));
+            await catchConsole(() => resolveCommand([U, "--fields", "title"]));
+
+            expect(caches()).toEqual(built);
+        });
+    }, 120_000);
+
     test("a package.json that is not JSON is an error and is left as it is", async () => {
         await changeWorkDir(dir(), async () => {
             const broken = '{ "name": "mine", "scripts": { "build": "tsc" }, ';
