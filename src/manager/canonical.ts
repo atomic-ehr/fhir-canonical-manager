@@ -24,7 +24,16 @@ import { installLocalFolder } from "../local.js";
 import { createMemoryManager } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
-import { type DependenciesOf, pickEntry, pinnedVersions, rankCandidates } from "../pick.js";
+import {
+    type Choice,
+    checkedChoice,
+    type DependenciesOf,
+    dependencyClosure,
+    type OrderOf,
+    pickEntry,
+    rankCandidates,
+    settleChoice,
+} from "../pick.js";
 import { loadPackagesIntoCache } from "../scanner/index.js";
 import { filterBySmartSearch } from "../search/index.js";
 import type {
@@ -84,43 +93,6 @@ type CatalogEntry = { name: string; version: string; fhirVersion?: string; url?:
 const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/;
 
 const majorMinor = (v: string): string => v.split(".").slice(0, 2).join(".");
-
-// semver order: numbers compare as numbers, a pre-release is lower than its release.
-const compareIds = (x: string, y: string): number => {
-    const nx = /^\d+$/.test(x);
-    const ny = /^\d+$/.test(y);
-    if (nx && ny) return Number(x) - Number(y);
-    if (nx) return -1;
-    if (ny) return 1;
-    if (x === y) return 0;
-    return x < y ? -1 : 1;
-};
-
-const compareVersions = (a: string, b: string): number => {
-    const split = (v: string): [string[], string[]] => {
-        const core = v.split("+")[0] ?? "";
-        const dash = core.indexOf("-");
-        const main = dash < 0 ? core : core.slice(0, dash);
-        const pre = dash < 0 ? "" : core.slice(dash + 1);
-        return [main.split("."), pre === "" ? [] : pre.split(".")];
-    };
-    const [ma, pa] = split(a);
-    const [mb, pb] = split(b);
-    for (let i = 0; i < Math.max(ma.length, mb.length); i++) {
-        const c = compareIds(ma[i] ?? "0", mb[i] ?? "0");
-        if (c !== 0) return c;
-    }
-    if (pa.length === 0 || pb.length === 0) return pb.length - pa.length;
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-        const x = pa[i];
-        const y = pb[i];
-        if (x === undefined) return -1;
-        if (y === undefined) return 1;
-        const c = compareIds(x, y);
-        if (c !== 0) return c;
-    }
-    return 0;
-};
 
 // The package.json inside a .tgz, read without installing it; undefined when it is not a package.
 const MAX_UNPACKED = 512 * 1024 * 1024;
@@ -359,6 +331,8 @@ const IN_PLACE = Symbol("the index in place");
 export const createCanonicalManager = (config: Config): CanonicalManager => {
     const workingDir = config.workingDir;
     const packageSpecs = [...(config.packages ?? [])].map(normalizePackageSpec);
+    // A misspelt mode is an error when the manager is made, not the default.
+    const choiceSettings = checkedChoice(config.choice);
     const localPackages = new Map<string, LocalPackageEntry>();
     const pathPackageMeta = new Map<string, PackageId>();
     // The archives added (addTgzPackage, resolveMissing), by path: the hash of their bytes and
@@ -871,26 +845,51 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
 
     type LookupOptions = { package?: string; version?: string; sourceContext?: SourceContext };
 
-    // The index alone, with the filters of the question; nothing is installed here.
-    // `package` and `version` are filters; `sourceContext` only orders what passes them:
-    // an entry of the context package itself comes first. The version of a package is not
-    // the version of a resource in it.
-    // One rule for every manager (pick.ts): a version asked for, else the package of the
-    // reference, its dependencies (from the package.json of each installed package), then the
-    // first entry.
+    // The index alone, with the filters of the question; nothing is installed here. One rule
+    // for every manager (pick.ts; README, "Which entry answers"): a version asked for, else
+    // the package of the reference, else everything it depends on, else everything loaded —
+    // and among those the most recent version of the resource.
     // The index holds one version of a package. The package a reference is written in must
     // be that very version (another version's manifest would choose for it); a dependency edge
     // may be answered by the version the index holds.
     const dependenciesOf: DependenciesOf = (pkg, exact) => {
         const info = cache.packages[pkg.name];
         if (!info || (exact && info.id.version !== pkg.version)) return undefined;
-        return info.packageJson?.dependencies as Record<string, string> | undefined;
+        return (info.packageJson?.dependencies as Record<string, string> | undefined) ?? {};
     };
-    const choose = (canonicalUrl: string, options?: LookupOptions): IndexEntry | undefined =>
-        pickEntry(cache.entries[canonicalUrl] || [], options, dependenciesOf);
+    // Where a package stands in the list its user wrote — what decides between two packages
+    // that hold the same version of a url. A package that is there only as a dependency comes
+    // after every package of the list.
+    const nameOfSpec = (spec: string): string | undefined => {
+        const known = pathPackageMeta.get(spec)?.name;
+        if (known || isPathSpec(spec) || spec.startsWith("http://") || spec.startsWith("https://")) return known;
+        return parsePackageRef(spec).name;
+    };
+    const listedOrder = (): OrderOf => {
+        let names: (string | undefined)[] | undefined;
+        return (pkg) => {
+            if (!pkg) return Number.MAX_SAFE_INTEGER;
+            names ??= [...packageSpecs.map(nameOfSpec), ...Array.from(localPackages.values(), (e) => e.config.name)];
+            const at = names.indexOf(pkg.name);
+            return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+        };
+    };
+    const choose = (canonicalUrl: string, options?: LookupOptions): Choice | undefined =>
+        pickEntry(cache.entries[canonicalUrl] || [], options, dependenciesOf, listedOrder());
 
     const lookupEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry | undefined> =>
-        choose(canonicalUrl, options);
+        choose(canonicalUrl, options)?.entry;
+
+    // What there is to say about a choice is said once for the index it was made over.
+    const choiceSaid = new WeakMap<ReportEntry[], Set<string>>();
+    const sayOnce = (entry: ReportEntry): void => {
+        const said = choiceSaid.get(reportEntries) ?? new Set<string>();
+        choiceSaid.set(reportEntries, said);
+        const key = JSON.stringify(entry);
+        if (said.has(key)) return;
+        said.add(key);
+        reportEntries.push(entry);
+    };
 
     // What is answered is a copy: the index is changed by a build only, never by who asked.
     const entryCopy = (entry: IndexEntry): IndexEntry => ({
@@ -902,11 +901,20 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         await settled();
         ensureInitialized();
 
-        let found = await lookupEntry(canonicalUrl, options);
+        // A url that nothing loaded answers is looked for in the catalog; one that is loaded,
+        // even outside the context of the reference, is answered from what is loaded.
+        let found = choose(canonicalUrl, options);
         if (!found && config.resolveMissing && (await installMissingOnce(canonicalUrl, options))) {
-            found = await lookupEntry(canonicalUrl, options);
+            found = choose(canonicalUrl, options);
         }
-        if (found) return entryCopy(found);
+        if (found) {
+            const record = cache;
+            const settledChoice = await settleChoice(canonicalUrl, options, found, choiceSettings, (entry) =>
+                contentIn(record, entry),
+            );
+            for (const entry of settledChoice.said) sayOnce(entry);
+            return entryCopy(settledChoice.entry);
+        }
         if ((cache.entries[canonicalUrl] || []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
         }
@@ -923,6 +931,21 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     ): Promise<Resource> => {
         const entry = await resolveEntry(canonicalUrl, options);
         return read(entry);
+    };
+
+    // The resource of an entry as its package holds it, patches applied — without the
+    // reference id `read` puts in: two packages that hold the same resource hold the same JSON.
+    const contentIn = async (record: ExtendedCache, entry: IndexEntry): Promise<unknown> => {
+        const metadata = record.referenceManager.get(entry.id);
+        if (!metadata) throw new FcmError("INVALID_REFERENCE", `Invalid reference ID: ${entry.id}`);
+        let parsed: Resource;
+        try {
+            parsed = JSON.parse(await afs.readFile(metadata.filePath, "utf-8")) as Resource;
+        } catch (err) {
+            throw new FcmError("READ_FAILED", `Failed to read resource: ${err}`, { cause: err });
+        }
+        const pkg = { name: metadata.packageName, version: metadata.packageVersion };
+        return applyPatches(effectivePatches.fhirResource, pkg, parsed, reportSink) ?? parsed;
     };
 
     const read = async (reference: Reference): Promise<Resource> => {
@@ -1119,10 +1142,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 (!options?.package || e.name === options.package),
         );
         const context = options?.sourceContext?.package;
-        // The version the package of the reference pins — directly or through its
-        // dependencies, nearest first — by the same rule as a lookup (pick.ts).
-        const pinned = context ? pinnedVersions(context, dependenciesOf) : new Map<string, string>();
-        const ranked = rankCandidates(candidates, pinned, options?.version, compareVersions);
+        // The packages the package of the reference depends on come first, nearest first, in
+        // the version it names (pick.ts); then the version asked for, then the newest.
+        const closure = context ? dependencyClosure(context, dependenciesOf) : [];
+        const ranked = rankCandidates(candidates, closure, options?.version);
 
         const dir = Path.join(workingDir, "resolve-missing");
         // An absence is remembered only when every candidate was looked at and none failed:

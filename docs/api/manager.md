@@ -104,12 +104,16 @@ const entry = await manager.resolveEntry(
 interface ResolveOptions {
   package?: string;        // Package name constraint
   version?: string;        // Version constraint
-  sourceContext?: {        // Resolution context
-    sourceUrl?: string;
-    sourceVersion?: string;
+  sourceContext?: {        // The package the reference is written in
+    package?: { name: string; version: string };
   };
 }
 ```
+
+`package` and `version` are filters. Which of the entries that pass them answers — the package
+of the reference, then everything it depends on, then everything loaded, and among those the most
+recent version of the resource — is the README, "Which entry answers"; `Config.choice` says what
+to do with a url outside its context or with several answers (`OUTSIDE_CONTEXT`, `AMBIGUOUS`).
 
 ### `resolve(url: string, options?): Promise<Resource>`
 

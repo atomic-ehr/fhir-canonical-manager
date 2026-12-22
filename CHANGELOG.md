@@ -4,6 +4,26 @@
 
 Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong input used to be guessed at.
 
+- **Which entry answers a url is the rule of the HL7 guidance** (`docs/pinning.md`; README, "Which entry
+  answers") — **answers change**. Before: without a context the first entry of the index (the order of
+  the disk), with one the first dependency found breadth first — the nearest, whatever it held. Now: the
+  package of the reference, else every package it depends on, else everything loaded, and among those the
+  most recent version of the *resource* (its own `version`, or the version of its package; semver, dates,
+  else alphabetically — one scheme for the set). With the core package and the extensions pack both
+  loaded, an extension both define is the one of the pack (5.x), not the core's (4.0.1); `{ version }`
+  asks for the other. `version` matches a resource without one by the version of its package.
+  - The same version of a url in two packages: the package named first in the list answers, and
+    `report()` says `same-version`.
+  - New `Config.choice` (also `createMemoryManager({ choice })`): `outsideContext: "loaded" | "error"` —
+    a url the package of the reference does not depend on is answered from what is loaded with an
+    `outside-context` entry in `report()`, or is `OUTSIDE_CONTEXT`; `several: "newest" | "error" |
+    "errorIfDifferent"` — more than one candidate is answered by the most recent, or is `AMBIGUOUS`
+    (always, or only when they are not the same resource). Both codes are new and are not misses.
+  - `resolveMissing` ranks catalog candidates by every package the context depends on, each in the
+    version named — not by the first version of a name met ("the nearest pin"); a url that is loaded
+    outside the context is answered from what is loaded and is not looked for in the catalog.
+  - `createMemoryManager` reports (`report()` used to be empty).
+
 - A package reference is `name`, `name@version`, an address or a path, and nothing else is guessed:
   `name@` used to mean the latest, `name#version` a package of that very name, and a dependency of a local
   package that did not parse was left out without a word. Each is `INVALID_PACKAGE_REF` now, said before

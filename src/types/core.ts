@@ -92,6 +92,17 @@ export type ReportEntry =
     | { kind: "fetched"; url: string; package: PackageId; from: "catalog" }
     /** A file of a package that is not read as a resource: not JSON, or not readable. */
     | { kind: "skipped"; file: string; reason: string }
+    /**
+     * A url was answered from outside its context: the package of the reference is known, and
+     * neither it nor a package it depends on has the url — a dependency it does not declare.
+     * `package` and `version` are what answered (`Config.choice.outsideContext`).
+     */
+    | { kind: "outside-context"; url: string; context: PackageId; package?: PackageId; version?: string }
+    /**
+     * Several packages hold the same version of a url — a publishing error; the one named
+     * first in the list of packages (`chosen`) answered.
+     */
+    | { kind: "same-version"; url: string; version?: string; packages: PackageId[]; chosen?: PackageId }
     /** resolveMissing could not look: the catalog or a download failed, or `maxInstalls` ran out. Not remembered as an absence. */
     | { kind: "fetch-failed"; url: string; package?: { name: string; version: string }; reason: string }
     /** createXverResolver: a type of the source version is neither in the target version nor in the type table; it is left out of the definition of `url`. */
@@ -180,6 +191,29 @@ export interface Config {
     resolvers?: CanonicalManager[];
     /** Do not install the `dependencies` of local packages (`addLocalPackage`). Default false. */
     skipLocalDependencyInstall?: boolean;
+    /** A url outside its context, or with more than one answer: answer or fail (`ChoiceConfig`). */
+    choice?: ChoiceConfig;
+}
+
+/**
+ * What to do when the rule that chooses the entry of a url (README, "Which entry answers")
+ * has more to say than one answer. The defaults answer and say so in `report()`.
+ */
+export interface ChoiceConfig {
+    /**
+     * The url is loaded, but the package the reference is written in does not have it and does
+     * not depend on a package that has. `"loaded"` (default): the most recent among everything
+     * loaded answers, with an `outside-context` entry in `report()`. `"error"`: `OUTSIDE_CONTEXT`.
+     * A package the manager does not hold is no context at all: neither applies.
+     */
+    outsideContext?: "loaded" | "error";
+    /**
+     * More than one resource could answer — in the package of the reference, in what it depends
+     * on, or among everything loaded, whichever step of the rule answers. `"newest"` (default):
+     * the most recent version. `"error"`: `AMBIGUOUS`. `"errorIfDifferent"`: `AMBIGUOUS` unless
+     * they are the same resource — the same JSON, whatever the order of its keys.
+     */
+    several?: "newest" | "error" | "errorIfDifferent";
 }
 
 export interface ResolveMissingConfig {

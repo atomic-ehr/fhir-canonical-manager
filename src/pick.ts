@@ -1,10 +1,22 @@
-// One rule for choosing among the entries of one url, for every manager (FHIR-106).
+// Which entry answers a canonical url — one rule for every manager (README, "Which entry
+// answers"; the HL7 guidance it follows is docs/pinning.md).
 //
-// A version asked for is that version or nothing. Without one, the package the reference is
-// written in (`sourceContext`) answers first, then its dependencies — breadth first, in the
-// order its package.json names them, transitively — and only then the first entry in the
-// order the packages were given. A package's own choice of a dependency wins over load order.
-import type { IndexEntry, PackageId } from "./types/index.js";
+// A version asked for (`url|version`) is that version or nothing. Without one:
+//
+//   1. the package the reference is written in (`sourceContext`) answers, if it has the url;
+//   2. else every package it depends on, transitively — all of them, not the nearest;
+//   3. else, or when the context is not known, everything that is loaded.
+//
+// Among the entries of the step that answers, the most recent version of the RESOURCE wins
+// (version.ts): its own `version`, or the version of its package when it has none; a resource
+// with neither is the latest. Two entries of the same version are a tie — a publishing error,
+// HL7 says — and the order the packages were given decides it.
+//
+// The rule only chooses. What to do when the url is outside the context, or when more than one
+// entry could answer, is the caller's setting (`Config.choice`), applied by `settleChoice`.
+import { FcmError } from "./errors.js";
+import type { ChoiceConfig, IndexEntry, PackageId, ReportEntry } from "./types/index.js";
+import { compareBy, schemeOf } from "./version.js";
 
 export type PickOptions = {
     package?: string;
@@ -13,88 +25,221 @@ export type PickOptions = {
 };
 
 /**
- * The dependencies a package declares (`name → version`), if the manager knows them. `exact`
- * asks for the manifest of that very version (the package a reference is written in); without
- * it a dependency edge may be answered by the one version of that package the manager holds.
+ * The dependencies a package declares (`name → version`): `{}` when it declares none,
+ * `undefined` when the manager does not hold the package. `exact` asks for the manifest of that
+ * very version (the package a reference is written in); without it a dependency edge may be
+ * answered by the one version of that package the manager holds.
  */
 export type DependenciesOf = (pkg: PackageId, exact: boolean) => Record<string, string> | undefined;
 
+/** Where a package stands in the order its user named the packages; lower is earlier. */
+export type OrderOf = (pkg: PackageId | undefined) => number;
+
+export type Choice = {
+    /** The entry that answers. */
+    entry: IndexEntry;
+    /** The step of the rule that answered. */
+    scope: "own" | "dependencies" | "loaded";
+    /** Every entry of that step that passed the filters: what the answer was chosen among. */
+    candidates: IndexEntry[];
+    /** The candidates of the version chosen, in the order of the packages; more than one is a tie. */
+    tied: IndexEntry[];
+    /** The package of the reference is known, and neither it nor what it depends on has the url. */
+    outside: boolean;
+};
+
+/** The version of a resource: its own, or the version of its package when it has none. */
+export const versionOf = (entry: IndexEntry): string | undefined => entry.version ?? entry.package?.version;
+
 /**
- * The version each package reachable from `context` pins (`name → version`), breadth first —
- * the first pin of a name wins. The catalog ranks its candidates by this.
+ * Every package `context` depends on, directly or through its dependencies — breadth first,
+ * each edge once by name and version: two packages that name two versions of a third give two
+ * edges, and neither hides the other.
  */
-export function pinnedVersions(context: PackageId, dependenciesOf: DependenciesOf): Map<string, string> {
-    const pins = new Map<string, string>();
-    const seen = new Set<string>([context.name]);
+export function dependencyClosure(context: PackageId, dependenciesOf: DependenciesOf): PackageId[] {
+    const keyOf = (pkg: PackageId) => `${pkg.name}#${pkg.version}`;
+    const closure: PackageId[] = [];
+    const seen = new Set<string>([keyOf(context)]);
     let level: PackageId[] = [context];
     while (level.length > 0) {
         const next: PackageId[] = [];
         for (const pkg of level) {
             for (const [name, version] of Object.entries(dependenciesOf(pkg, pkg === context) ?? {})) {
-                if (seen.has(name)) continue;
-                seen.add(name);
-                pins.set(name, version);
-                next.push({ name, version });
+                const dependency = { name, version };
+                if (seen.has(keyOf(dependency))) continue;
+                seen.add(keyOf(dependency));
+                closure.push(dependency);
+                next.push(dependency);
             }
         }
         level = next;
     }
-    return pins;
+    return closure;
 }
 
 /**
- * Orders catalog candidates as a lookup would choose: versions pinned by the package of the
- * reference — nearest first, in the order \`pinnedVersions\` found them — then the version
- * asked for, then the newest.
+ * Orders catalog candidates for `resolveMissing`: the packages the package of the reference
+ * depends on (`closure`, nearest first) — in the very version it names, a range names none —
+ * then the version asked for, then the newest. A catalog knows the versions of packages, not of
+ * the resources in them: the first candidate that has the url is installed, and the rule above
+ * chooses among what is loaded.
  */
 export function rankCandidates<T extends { name: string; version: string }>(
     candidates: readonly T[],
-    pinned: Map<string, string>,
+    closure: readonly PackageId[],
     version: string | undefined,
-    compareVersions: (a: string, b: string) => number,
 ): T[] {
-    const order = new Map([...pinned.keys()].map((name, i) => [name, i] as const));
-    const pinRank = (e: T): number =>
-        pinned.get(e.name) === e.version ? (order.get(e.name) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+    const place = new Map(closure.map((pkg, i) => [`${pkg.name}#${pkg.version}`, i] as const));
+    const inClosure = (e: T): number => place.get(`${e.name}#${e.version}`) ?? Number.MAX_SAFE_INTEGER;
     const asked = (e: T): number => (version && e.version === version ? 1 : 0);
+    const compare = compareBy(schemeOf(candidates.map((e) => e.version)));
     return [...candidates].sort(
-        (a, b) => pinRank(a) - pinRank(b) || asked(b) - asked(a) || compareVersions(b.version, a.version),
+        (a, b) => inClosure(a) - inClosure(b) || asked(b) - asked(a) || compare(b.version, a.version),
     );
+}
+
+// The most recent of the candidates, and every candidate of that version in the order of the
+// packages. One scheme for the whole set (version.ts).
+function mostRecent(candidates: IndexEntry[], orderOf: OrderOf | undefined): Pick<Choice, "entry" | "tied"> {
+    const versions = candidates.map(versionOf);
+    // Neither the resource nor its package has a version: it is the latest.
+    let top = candidates.filter((_, i) => versions[i] === undefined);
+    if (top.length === 0) {
+        const known = versions as string[];
+        const compare = compareBy(schemeOf(known));
+        let best = known[0] as string;
+        for (const version of known) if (compare(version, best) > 0) best = version;
+        top = candidates.filter((_, i) => compare(known[i] as string, best) === 0);
+    }
+    // A stable sort: packages of the same place keep the order of the index.
+    const tied = orderOf ? [...top].sort((a, b) => orderOf(a.package) - orderOf(b.package)) : top;
+    return { entry: tied[0] as IndexEntry, tied };
 }
 
 export function pickEntry(
     entries: readonly IndexEntry[],
     options: PickOptions | undefined,
     dependenciesOf: DependenciesOf,
-): IndexEntry | undefined {
+    orderOf?: OrderOf,
+): Choice | undefined {
     let pool = [...entries];
     if (options?.package) pool = pool.filter((e) => e.package?.name === options.package);
-    if (options?.version) pool = pool.filter((e) => e.version === options.version);
+    if (options?.version) pool = pool.filter((e) => versionOf(e) === options.version);
     if (pool.length === 0) return undefined;
+    const among = (scope: Choice["scope"], candidates: IndexEntry[], outside: boolean): Choice => ({
+        ...mostRecent(candidates, orderOf),
+        scope,
+        candidates,
+        outside,
+    });
     const context = options?.sourceContext?.package;
-    if (!context) return pool[0];
-    const exact = (pkg: PackageId) =>
-        pool.find((e) => e.package?.name === pkg.name && e.package?.version === pkg.version);
-    // A dependency names a version (or a range): that version if it is loaded, else the one
-    // version of that package the manager holds.
-    const byName = (pkg: PackageId) => exact(pkg) ?? pool.find((e) => e.package?.name === pkg.name);
-    const own = exact(context);
-    if (own) return own;
-    const seen = new Set<string>([context.name]);
-    let level: PackageId[] = [context];
-    while (level.length > 0) {
-        const next: PackageId[] = [];
-        for (const pkg of level) {
-            for (const [name, version] of Object.entries(dependenciesOf(pkg, pkg === context) ?? {})) {
-                if (seen.has(name)) continue;
-                seen.add(name);
-                const dep = { name, version };
-                const found = byName(dep);
-                if (found) return found;
-                next.push(dep);
-            }
-        }
-        level = next;
+    if (!context) return among("loaded", pool, false);
+    const own = pool.filter((e) => e.package?.name === context.name && e.package?.version === context.version);
+    if (own.length > 0) return among("own", own, false);
+    // A package the manager does not hold (or holds in another version) says nothing of what it
+    // depends on: its context is not known, and that is not "outside" it.
+    if (dependenciesOf(context, true) === undefined) return among("loaded", pool, false);
+    const within = new Set<IndexEntry>();
+    for (const dependency of dependencyClosure(context, dependenciesOf)) {
+        // The version the edge names if it is held, else the version of that package that is.
+        const named = pool.filter((e) => e.package?.name === dependency.name);
+        const exact = named.filter((e) => e.package?.version === dependency.version);
+        for (const entry of exact.length > 0 ? exact : named) within.add(entry);
     }
-    return pool[0];
+    if (within.size > 0) {
+        return among(
+            "dependencies",
+            pool.filter((e) => within.has(e)),
+            false,
+        );
+    }
+    return among("loaded", pool, true);
+}
+
+const packageText = (pkg: PackageId | undefined): string => (pkg ? `${pkg.name}#${pkg.version}` : "no package");
+
+// The same JSON, whatever the order of its keys.
+const canonicalJson = (value: unknown): string =>
+    JSON.stringify(value, (_key, v: unknown) =>
+        v !== null && typeof v === "object" && !Array.isArray(v)
+            ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+            : v,
+    );
+
+const CHOICE_OUTSIDE = new Set(["loaded", "error"]);
+const CHOICE_SEVERAL = new Set(["newest", "error", "errorIfDifferent"]);
+
+/** `Config.choice` as it is used, or INVALID_CONFIG: a misspelt mode is not the default. */
+export function checkedChoice(choice: ChoiceConfig | undefined): Required<ChoiceConfig> {
+    const outsideContext = choice?.outsideContext ?? "loaded";
+    const several = choice?.several ?? "newest";
+    if (!CHOICE_OUTSIDE.has(outsideContext)) {
+        throw new FcmError(
+            "INVALID_CONFIG",
+            `choice.outsideContext is "loaded" or "error", not ${JSON.stringify(outsideContext)}`,
+        );
+    }
+    if (!CHOICE_SEVERAL.has(several)) {
+        throw new FcmError(
+            "INVALID_CONFIG",
+            `choice.several is "newest", "error" or "errorIfDifferent", not ${JSON.stringify(several)}`,
+        );
+    }
+    return { outsideContext, several };
+}
+
+/**
+ * What the settings of the manager make of a choice: the entry, and what there is to say about
+ * it (`report()`); or an error — `OUTSIDE_CONTEXT`, `AMBIGUOUS`. `contentOf` reads a candidate,
+ * only when the setting asks whether the candidates are the same resource.
+ */
+export async function settleChoice(
+    url: string,
+    options: PickOptions | undefined,
+    choice: Choice,
+    settings: Required<ChoiceConfig>,
+    contentOf: (entry: IndexEntry) => Promise<unknown>,
+): Promise<{ entry: IndexEntry; said: ReportEntry[] }> {
+    const said: ReportEntry[] = [];
+    const context = options?.sourceContext?.package;
+    const chosenVersion = versionOf(choice.entry);
+    if (choice.outside && context) {
+        if (settings.outsideContext === "error") {
+            throw new FcmError(
+                "OUTSIDE_CONTEXT",
+                `${url} is neither in ${packageText(context)} nor in a package it depends on (it is in ${choice.candidates
+                    .map((e) => packageText(e.package))
+                    .join(", ")})`,
+            );
+        }
+        said.push({
+            kind: "outside-context",
+            url,
+            context: { ...context },
+            ...(choice.entry.package ? { package: { ...choice.entry.package } } : {}),
+            ...(chosenVersion !== undefined ? { version: chosenVersion } : {}),
+        });
+    }
+    if (choice.candidates.length > 1 && settings.several !== "newest") {
+        const ambiguous = () =>
+            new FcmError(
+                "AMBIGUOUS",
+                `${url}: ${choice.candidates.length} resources could answer — ${choice.candidates
+                    .map((e) => `${versionOf(e) ?? "no version"} in ${packageText(e.package)}`)
+                    .join(", ")}`,
+            );
+        if (settings.several === "error") throw ambiguous();
+        const contents = await Promise.all(choice.candidates.map(async (e) => canonicalJson(await contentOf(e))));
+        if (contents.some((content) => content !== contents[0])) throw ambiguous();
+    }
+    if (choice.tied.length > 1) {
+        said.push({
+            kind: "same-version",
+            url,
+            ...(chosenVersion !== undefined ? { version: chosenVersion } : {}),
+            packages: choice.tied.flatMap((e) => (e.package ? [{ ...e.package }] : [])),
+            ...(choice.entry.package ? { chosen: { ...choice.entry.package } } : {}),
+        });
+    }
+    return { entry: choice.entry, said };
 }

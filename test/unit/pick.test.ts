@@ -1,160 +1,368 @@
 import { describe, expect, it } from "bun:test";
+import { isFcmError, isNotFound } from "../../src/errors.js";
 import { createMemoryManager } from "../../src/memory.js";
-import { pickEntry, pinnedVersions, rankCandidates } from "../../src/pick.js";
-import type { IndexEntry } from "../../src/types/index.js";
+import {
+    checkedChoice,
+    dependencyClosure,
+    pickEntry,
+    rankCandidates,
+    settleChoice,
+    versionOf,
+} from "../../src/pick.js";
+import type { IndexEntry, PackageId } from "../../src/types/index.js";
+import { compareBy, schemeOf } from "../../src/version.js";
 
 const U = "http://x/P";
-const entry = (name: string, version: string, v = "1"): IndexEntry =>
+// An entry of `url` U: the package it is in, and the version of the resource (none when undefined).
+const entry = (name: string, version: string, v?: string): IndexEntry =>
     ({
-        id: `${name}/${v}`,
+        id: `${name}#${version}/${v ?? "-"}`,
         resourceType: "StructureDefinition",
         indexVersion: 1,
         url: U,
-        version: v,
+        ...(v === undefined ? {} : { version: v }),
         package: { name, version },
     }) as IndexEntry;
-const A = entry("a", "1.0.0", "1");
-const B = entry("b", "1.0.0", "2");
-const C = entry("c", "1.0.0", "3");
+const A = entry("a", "1.0.0", "1.0.0");
+const B = entry("b", "1.0.0", "2.0.0");
+const C = entry("c", "1.0.0", "3.0.0");
 const deps: Record<string, Record<string, string>> = {
+    a: {},
+    b: {},
+    c: {},
     app: { mid: "1.0.0" },
-    mid: { b: "1.0.0" },
+    mid: { b: "1.0.0", a: "1.0.0" },
     loop1: { loop2: "1.0.0" },
-    loop2: { loop1: "1.0.0", c: "1.0.0" },
+    loop2: { loop1: "1.0.0", a: "1.0.0" },
+    lonely: {},
 };
 const depsOf = (pkg: { name: string }) => deps[pkg.name];
-const from = (name: string) => ({ sourceContext: { package: { name, version: "1.0.0" } } });
+const from = (name: string, version = "1.0.0") => ({ sourceContext: { package: { name, version } } });
+const caught = async (p: Promise<unknown>): Promise<unknown> =>
+    p.then(
+        () => undefined,
+        (e) => e,
+    );
 
-describe("pickEntry: one rule for every manager", () => {
-    it("a version asked for is that version or nothing", () => {
-        expect(pickEntry([A, B], { version: "2" }, depsOf)).toBe(B);
-        expect(pickEntry([A, B], { version: "9" }, depsOf)).toBeUndefined();
+describe("the order of versions (docs/pinning.md)", () => {
+    const newest = (versions: string[]) => [...versions].sort(compareBy(schemeOf(versions))).pop();
+    it("semver when every version looks like semver: numbers as numbers, a pre-release older than its release", () => {
+        expect(schemeOf(["4.0.1", "5.2.0", "1.0", "6.1.0-snapshot1"])).toBe("semver");
+        expect(newest(["4.0.1", "10.0.0", "9.9.9"])).toBe("10.0.0");
+        expect(newest(["5.2.0", "5.2.0-ballot"])).toBe("5.2.0");
+        expect(newest(["1.0", "1.0.1"])).toBe("1.0.1");
     });
-    it("without a context: the first in the order given", () => {
-        expect(pickEntry([A, B, C], undefined, depsOf)).toBe(A);
+    it("dates when every version looks like a date, with or without dashes", () => {
+        expect(schemeOf(["2024-06-30", "20230101", "2025"])).toBe("date");
+        expect(newest(["2024-06-30", "20250101", "2023"])).toBe("20250101");
+        expect(newest(["2024", "2024-06"])).toBe("2024-06");
+        // With and without dashes in one set: compared as dates, not as text ("2" sorts after "-").
+        expect(newest(["20240630", "2024-07-01"])).toBe("2024-07-01");
     });
-    it("the package of the reference answers first", () => {
-        expect(pickEntry([A, B, C], from("c"), depsOf)).toBe(C);
-    });
-    it("then its dependencies, transitively — not the first loaded", () => {
-        expect(pickEntry([A, B, C], from("app"), depsOf)).toBe(B);
-    });
-    it("a cycle of dependencies ends; what none of them holds is the first loaded", () => {
-        expect(pickEntry([A, B, C], from("loop1"), depsOf)).toBe(C);
-        expect(pickEntry([A, B], from("loop1"), depsOf)).toBe(A);
+    it("anything else, or a set that is not of one kind: alphabetically — one scheme for the whole set", () => {
+        expect(schemeOf(["draft", "final"])).toBe("text");
+        expect(schemeOf(["4.0.1", "2024-06-30"])).toBe("text");
+        expect(schemeOf(["4.0.1", "v5"])).toBe("text");
+        // By text 9.0.0 is after 10.0.0: the set is not semver, so it is not compared as semver.
+        expect(newest(["10.0.0", "9.0.0", "release"])).toBe("release");
+        expect(newest(["10.0.0", "9.0.0", "a"])).toBe("a");
+        expect([...["10.0.0", "9.0.0", "a"]].sort(compareBy("text"))).toEqual(["10.0.0", "9.0.0", "a"]);
     });
 });
 
-describe("createMemoryManager follows the dependencies of the package of the reference", () => {
-    const sd = (v: string) => ({ resourceType: "StructureDefinition", url: U, version: v });
-    it("app → mid → b answers with b's definition, not the first package's", async () => {
+describe("pickEntry: one rule for every manager", () => {
+    it("a version asked for is that version or nothing", () => {
+        expect(pickEntry([A, B], { version: "2.0.0" }, depsOf)?.entry).toBe(B);
+        expect(pickEntry([A, B], { version: "9" }, depsOf)).toBeUndefined();
+        expect(pickEntry([A, B], { package: "a" }, depsOf)?.entry).toBe(A);
+    });
+    it("without a context: the most recent version of the resource among everything loaded, not the first", () => {
+        const choice = pickEntry([A, B, C], undefined, depsOf);
+        expect(choice?.entry).toBe(C);
+        expect(choice).toMatchObject({ scope: "loaded", outside: false });
+        expect(choice?.candidates).toEqual([A, B, C]);
+        expect(pickEntry([C, B, A], undefined, depsOf)?.entry).toBe(C);
+    });
+    it("the package of the reference answers first, also when a dependency has a newer version", () => {
+        const own = entry("app", "1.0.0", "0.1.0");
+        const choice = pickEntry([A, B, C, own], from("app"), depsOf);
+        expect(choice?.entry).toBe(own);
+        expect(choice).toMatchObject({ scope: "own", outside: false });
+    });
+    it("then everything it depends on, transitively: the most recent of them, not the nearest and not the newest loaded", () => {
+        // app → mid → { b, a }: b holds 2.0.0, a holds 1.0.0; c (3.0.0) is loaded but not depended on.
+        const choice = pickEntry([A, B, C], from("app"), depsOf);
+        expect(choice?.entry).toBe(B);
+        expect(choice).toMatchObject({ scope: "dependencies", outside: false });
+        expect(choice?.candidates).toEqual([A, B]);
+        // The order the dependencies are named in decides nothing.
+        expect(
+            pickEntry([B, A, C], from("app"), (pkg) => (pkg.name === "mid" ? { a: "1.0.0", b: "1.0.0" } : depsOf(pkg)))
+                ?.entry,
+        ).toBe(B);
+    });
+    it("a cycle of dependencies ends", () => {
+        expect(pickEntry([A, B, C], from("loop1"), depsOf)?.entry).toBe(A);
+    });
+    it("a url that neither the package nor what it depends on has: the most recent loaded, and it is said to be outside", () => {
+        const choice = pickEntry([A, B, C], from("lonely"), depsOf);
+        expect(choice?.entry).toBe(C);
+        expect(choice).toMatchObject({ scope: "loaded", outside: true });
+    });
+    it("a package the manager does not hold is no context: the most recent loaded, not outside", () => {
+        const choice = pickEntry([A, B, C], from("unknown"), depsOf);
+        expect(choice?.entry).toBe(C);
+        expect(choice).toMatchObject({ scope: "loaded", outside: false });
+    });
+    it("a resource without a version has the version of its package; with neither it is the latest", () => {
+        const noVersion = entry("core", "4.0.1");
+        expect(versionOf(noVersion)).toBe("4.0.1");
+        expect(pickEntry([noVersion, entry("ext", "5.2.0", "5.2.0")], undefined, depsOf)?.entry.package?.name).toBe(
+            "ext",
+        );
+        expect(pickEntry([noVersion, entry("old", "9.0.0", "1.0.0")], undefined, depsOf)?.entry).toBe(noVersion);
+        expect(pickEntry([noVersion], { version: "4.0.1" }, depsOf)?.entry).toBe(noVersion);
+        const bare = { id: "bare", resourceType: "StructureDefinition", indexVersion: 1, url: U } as IndexEntry;
+        expect(versionOf(bare)).toBeUndefined();
+        expect(pickEntry([C, bare], undefined, depsOf)?.entry).toBe(bare);
+        expect(pickEntry([bare, C], undefined, depsOf)?.entry).toBe(bare);
+    });
+    it("the same version in two packages is a tie: the order the packages were given decides, and both are named", () => {
+        const first = entry("zeta", "1.0.0", "2.0.0");
+        const second = entry("alpha", "1.0.0", "2.0.0");
+        const order = ["zeta", "alpha"];
+        const orderOf = (pkg: PackageId | undefined) => (pkg ? order.indexOf(pkg.name) : 99);
+        // The index lists alpha first (the order of the disk); the list of the user says zeta.
+        const choice = pickEntry([second, A, first], undefined, depsOf, orderOf);
+        expect(choice?.entry).toBe(first);
+        expect(choice?.tied).toEqual([first, second]);
+        // Without an order the index decides — and the tie is still told.
+        expect(pickEntry([second, A, first], undefined, depsOf)?.tied).toEqual([second, first]);
+        expect(pickEntry([A, B], undefined, depsOf)?.tied).toEqual([B]);
+    });
+});
+
+describe("dependencyClosure and rankCandidates: what resolveMissing asks the catalog for", () => {
+    const tree: Record<string, Record<string, string>> = {
+        app: { mid: "1.0.0", x: "1.0.0" },
+        mid: { b: "1.0.0", a: "3.0.0" },
+        b: { a: "2.0.0" },
+        x: { a: "3.0.0" },
+    };
+    const of = (pkg: { name: string }) => tree[pkg.name];
+    it("every edge, breadth first, once by name and version: two versions of one package are two edges", () => {
+        expect(dependencyClosure({ name: "app", version: "1.0.0" }, of).map((p) => `${p.name}#${p.version}`)).toEqual([
+            "mid#1.0.0",
+            "x#1.0.0",
+            "b#1.0.0",
+            "a#3.0.0",
+            "a#2.0.0",
+        ]);
+    });
+    it("the package of the reference is asked in its own version (exact), its dependencies by name", () => {
+        const asked: [string, boolean][] = [];
+        dependencyClosure({ name: "app", version: "1.0.0" }, (pkg, exact) => {
+            asked.push([pkg.name, exact]);
+            return tree[pkg.name];
+        });
+        expect(asked[0]).toEqual(["app", true]);
+        expect(asked.slice(1).every(([, exact]) => exact === false)).toBe(true);
+    });
+    it("candidates: what the context depends on first, nearest first; then the version asked for; then the newest", () => {
+        const closure = [
+            { name: "b", version: "1.0.0" },
+            { name: "c", version: "2.0.0" },
+        ];
+        const candidates = [
+            { name: "c", version: "2.0.0" },
+            { name: "d", version: "9.0.0" },
+            { name: "d", version: "10.0.0" },
+            { name: "b", version: "1.0.0" },
+            { name: "b", version: "7.0.0" },
+        ];
+        const names = (ranked: { name: string; version: string }[]) => ranked.map((e) => `${e.name}#${e.version}`);
+        expect(names(rankCandidates(candidates, closure, undefined))).toEqual([
+            "b#1.0.0",
+            "c#2.0.0",
+            "d#10.0.0",
+            "d#9.0.0",
+            "b#7.0.0",
+        ]);
+        expect(names(rankCandidates(candidates, [], "9.0.0"))[0]).toBe("d#9.0.0");
+        // A range names no version: it ranks nothing.
+        expect(names(rankCandidates(candidates, [{ name: "b", version: "^1.0.0" }], undefined))[0]).toBe("d#10.0.0");
+    });
+});
+
+describe("settleChoice: what the settings make of a choice", () => {
+    const same = async () => ({ resourceType: "StructureDefinition", url: U });
+    const defaults = checkedChoice(undefined);
+    it("the defaults answer: nothing to say about one candidate", async () => {
+        const choice = pickEntry([A], undefined, depsOf);
+        if (!choice) throw new Error("no choice");
+        expect(await settleChoice(U, undefined, choice, defaults, same)).toEqual({ entry: A, said: [] });
+    });
+    it("outside the context: answered and reported by default, OUTSIDE_CONTEXT when the setting says so", async () => {
+        const options = from("lonely");
+        const choice = pickEntry([A, C], options, depsOf);
+        if (!choice) throw new Error("no choice");
+        expect((await settleChoice(U, options, choice, defaults, same)).said).toEqual([
+            {
+                kind: "outside-context",
+                url: U,
+                context: { name: "lonely", version: "1.0.0" },
+                package: { name: "c", version: "1.0.0" },
+                version: "3.0.0",
+            },
+        ]);
+        const error = await caught(settleChoice(U, options, choice, checkedChoice({ outsideContext: "error" }), same));
+        expect(isFcmError(error, "OUTSIDE_CONTEXT")).toBe(true);
+        expect(isNotFound(error)).toBe(false);
+        expect(String((error as Error).message)).toContain("lonely#1.0.0");
+    });
+    it("several candidates: the newest by default; an error; an error only when they are different resources", async () => {
+        const choice = pickEntry([A, B], undefined, depsOf);
+        if (!choice) throw new Error("no choice");
+        expect((await settleChoice(U, undefined, choice, defaults, same)).entry).toBe(B);
+        const error = await caught(settleChoice(U, undefined, choice, checkedChoice({ several: "error" }), same));
+        expect(isFcmError(error, "AMBIGUOUS")).toBe(true);
+        expect(isNotFound(error)).toBe(false);
+        // The same JSON whatever the order of its keys is the same resource.
+        const reordered = async (e: IndexEntry) =>
+            e === A ? { url: U, a: { y: 1, x: [2, { q: 1, p: 2 }] } } : { a: { x: [2, { p: 2, q: 1 }], y: 1 }, url: U };
+        const lenient = checkedChoice({ several: "errorIfDifferent" });
+        expect((await settleChoice(U, undefined, choice, lenient, reordered)).entry).toBe(B);
+        const differs = async (e: IndexEntry) => ({ url: U, max: e === A ? "1" : "*" });
+        expect(isFcmError(await caught(settleChoice(U, undefined, choice, lenient, differs)), "AMBIGUOUS")).toBe(true);
+        // One candidate is never several, and its content is not read.
+        const one = pickEntry([A], undefined, depsOf);
+        if (!one) throw new Error("no choice");
+        const never = async () => {
+            throw new Error("read");
+        };
+        expect((await settleChoice(U, undefined, one, checkedChoice({ several: "error" }), never)).entry).toBe(A);
+    });
+    it("the same version in two packages is reported with the package that answered", async () => {
+        const first = entry("zeta", "1.0.0", "2.0.0");
+        const second = entry("alpha", "1.0.0", "2.0.0");
+        const choice = pickEntry([second, first], undefined, depsOf, (pkg) => (pkg?.name === "zeta" ? 0 : 1));
+        if (!choice) throw new Error("no choice");
+        expect((await settleChoice(U, undefined, choice, defaults, same)).said).toEqual([
+            {
+                kind: "same-version",
+                url: U,
+                version: "2.0.0",
+                packages: [
+                    { name: "zeta", version: "1.0.0" },
+                    { name: "alpha", version: "1.0.0" },
+                ],
+                chosen: { name: "zeta", version: "1.0.0" },
+            },
+        ]);
+    });
+    it("a misspelt setting is INVALID_CONFIG, not the default", () => {
+        expect(checkedChoice({})).toEqual({ outsideContext: "loaded", several: "newest" });
+        for (const choice of [{ outsideContext: "fail" }, { several: "first" }]) {
+            let error: unknown;
+            try {
+                checkedChoice(choice as never);
+            } catch (e) {
+                error = e;
+            }
+            expect(isFcmError(error, "INVALID_CONFIG")).toBe(true);
+        }
+        expect(() => createMemoryManager({ packages: [], choice: { several: "any" as never } })).toThrow(
+            "choice.several",
+        );
+    });
+});
+
+describe("createMemoryManager chooses by the same rule", () => {
+    const sd = (v: string, extra: Record<string, unknown> = {}) => ({
+        resourceType: "StructureDefinition",
+        url: U,
+        version: v,
+        ...extra,
+    });
+    const at = (name: string, version: string) => ({ sourceContext: { package: { name, version } } });
+    const base = [
+        { name: "a", version: "1.0.0", resources: [sd("1.0.0")] },
+        { name: "b", version: "1.0.0", resources: [sd("2.0.0")] },
+        { name: "c", version: "1.0.0", resources: [sd("3.0.0")] },
+    ];
+
+    it("app → mid → b answers with b's definition, not the newest loaded; without a context the newest", async () => {
         const fcm = createMemoryManager({
             packages: [
-                { name: "a", version: "1.0.0", resources: [sd("1")] },
-                { name: "b", version: "1.0.0", resources: [sd("2")] },
+                ...base,
                 { name: "mid", version: "1.0.0", dependencies: { b: "1.0.0" }, resources: [] },
                 { name: "app", version: "1.0.0", dependencies: { mid: "1.0.0" }, resources: [] },
             ],
         });
         await fcm.init();
-        expect((await fcm.resolve(U, from("app"))).version).toBe("2");
-        expect((await fcm.resolve(U)).version).toBe("1");
+        expect((await fcm.resolve(U, at("app", "1.0.0"))).version).toBe("2.0.0");
+        expect((await fcm.resolve(U)).version).toBe("3.0.0");
+        expect(fcm.report()).toEqual([]);
     });
-});
 
-describe("the package of the reference is read in its own version (review)", () => {
-    const sd = (v: string) => ({ resourceType: "StructureDefinition", url: U, version: v });
-    const at = (name: string, version: string) => ({ sourceContext: { package: { name, version } } });
-    const base = [
-        { name: "a", version: "1.0.0", resources: [sd("a")] },
-        { name: "b", version: "1.0.0", resources: [sd("b")] },
-        { name: "c", version: "1.0.0", resources: [sd("c")] },
-    ];
-
-    it("app#1 → b and app#2 → c: each version chooses by its own manifest", async () => {
+    it("app#1 → b and app#2 → c: each version chooses by its own manifest; another version of it is no context", async () => {
         const fcm = createMemoryManager({
             packages: [
                 ...base,
                 { name: "app", version: "1", dependencies: { b: "1.0.0" }, resources: [] },
-                { name: "app", version: "2", dependencies: { c: "1.0.0" }, resources: [] },
+                { name: "app", version: "2", dependencies: { a: "1.0.0" }, resources: [] },
             ],
         });
         await fcm.init();
-        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("b");
-        expect((await fcm.resolve(U, at("app", "2"))).version).toBe("c");
+        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("2.0.0");
+        expect((await fcm.resolve(U, at("app", "2"))).version).toBe("1.0.0");
+        // app#3 is not held: its manifest is not known, the newest loaded answers and nothing is reported.
+        expect((await fcm.resolve(U, at("app", "3"))).version).toBe("3.0.0");
+        expect(fcm.report()).toEqual([]);
     });
-
-    it("another version of the package loaded: its manifest does not choose — the first entry does", async () => {
-        const fcm = createMemoryManager({
-            packages: [...base, { name: "app", version: "2", dependencies: { c: "1.0.0" }, resources: [] }],
-        });
-        await fcm.init();
-        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("a");
-    });
-});
-
-describe("pinnedVersions: what the catalog ranks by", () => {
-    const deps: Record<string, Record<string, string>> = {
-        app: { mid: "1.0.0" },
-        mid: { b: "1.0.0", a: "3.0.0" },
-        b: { a: "2.0.0" },
-    };
-    const of = (pkg: { name: string }) => deps[pkg.name];
-    it("transitive, nearest first; the first pin of a name wins", () => {
-        const pins = pinnedVersions({ name: "app", version: "1.0.0" }, of);
-        expect([...pins]).toEqual([
-            ["mid", "1.0.0"],
-            ["b", "1.0.0"],
-            ["a", "3.0.0"],
-        ]);
-    });
-    it("the package of the reference is asked in its own version (exact), its dependencies by name", () => {
-        const asked: [string, boolean][] = [];
-        pinnedVersions({ name: "app", version: "1.0.0" }, (pkg, exact) => {
-            asked.push([pkg.name, exact]);
-            return deps[pkg.name];
-        });
-        expect(asked[0]).toEqual(["app", true]);
-        expect(asked.slice(1).every(([, exact]) => exact === false)).toBe(true);
-    });
-});
-
-describe("the second review: every edge in its own version; the catalog keeps nearest first", () => {
-    const sd = (v: string) => ({ resourceType: "StructureDefinition", url: U, version: v });
-    const at = (name: string, version: string) => ({ sourceContext: { package: { name, version } } });
 
     it("an intermediate edge reads mid#1, not mid#2 that was loaded too", async () => {
         const fcm = createMemoryManager({
             packages: [
-                { name: "a", version: "1.0.0", resources: [sd("a")] },
-                { name: "b", version: "1.0.0", resources: [sd("b")] },
-                { name: "c", version: "1.0.0", resources: [sd("c")] },
+                ...base,
                 { name: "mid", version: "1", dependencies: { b: "1.0.0" }, resources: [] },
                 { name: "mid", version: "2", dependencies: { c: "1.0.0" }, resources: [] },
                 { name: "app", version: "1", dependencies: { mid: "1" }, resources: [] },
             ],
         });
         await fcm.init();
-        expect((await fcm.resolve(U, at("mid", "1"))).version).toBe("b");
-        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("b");
+        expect((await fcm.resolve(U, at("mid", "1"))).version).toBe("2.0.0");
+        expect((await fcm.resolve(U, at("app", "1"))).version).toBe("2.0.0");
     });
 
-    it("rankCandidates: the nearest pin first, not the newest of the pinned", () => {
-        const pinned = new Map([
-            ["b", "1.0.0"],
-            ["c", "2.0.0"],
-        ]);
-        const cmp = (x: string, y: string) => x.localeCompare(y, undefined, { numeric: true });
-        const ranked = rankCandidates(
-            [
-                { name: "c", version: "2.0.0" },
-                { name: "b", version: "1.0.0" },
-                { name: "d", version: "9.0.0" },
-            ],
-            pinned,
-            undefined,
-            cmp,
-        );
-        expect(ranked.map((e) => e.name)).toEqual(["b", "c", "d"]);
+    it("outside the context and the same version twice: answered, and said once in report()", async () => {
+        const packages = [
+            { name: "zeta", version: "1.0.0", resources: [sd("2.0.0", { id: "z" })] },
+            { name: "alpha", version: "1.0.0", resources: [sd("2.0.0", { id: "z" })] },
+            { name: "lonely", version: "1.0.0", resources: [] },
+        ];
+        const fcm = createMemoryManager({ packages });
+        await fcm.init();
+        for (let i = 0; i < 2; i++) {
+            expect((await fcm.resolveEntry(U, at("lonely", "1.0.0"))).package?.name).toBe("zeta");
+        }
+        expect(fcm.report().map((e) => e.kind)).toEqual(["outside-context", "same-version"]);
+        // What report() gives is a copy.
+        (fcm.report()[0] as { url: string }).url = "changed";
+        expect((fcm.report()[0] as { url: string }).url).toBe(U);
+
+        const strict = createMemoryManager({
+            packages,
+            choice: { outsideContext: "error", several: "errorIfDifferent" },
+        });
+        expect(isFcmError(await caught(strict.resolveEntry(U, at("lonely", "1.0.0"))), "OUTSIDE_CONTEXT")).toBe(true);
+        // The same resource in two packages is not "different": the id it was given with is compared, not the reference id.
+        expect((await strict.resolveEntry(U)).package?.name).toBe("zeta");
+        const differ = createMemoryManager({
+            packages: [...packages, { name: "other", version: "1.0.0", resources: [sd("1.0.0", { id: "z" })] }],
+            choice: { several: "errorIfDifferent" },
+        });
+        expect(isFcmError(await caught(differ.resolveEntry(U)), "AMBIGUOUS")).toBe(true);
+        expect((await differ.resolveEntry(U, { version: "1.0.0" })).package?.name).toBe("other");
     });
 });

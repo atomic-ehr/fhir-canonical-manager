@@ -7,15 +7,17 @@
 
 import { chainManagers } from "./chain.js";
 import { FcmError } from "./errors.js";
-import { pickEntry } from "./pick.js";
+import { type Choice, checkedChoice, pickEntry, settleChoice } from "./pick.js";
 import { filterBySmartSearch } from "./search/index.js";
 import type {
     CanonicalManager,
+    ChoiceConfig,
     IndexEntry,
     PackageId,
     PackageJson,
     PackageName,
     Reference,
+    ReportEntry,
     Resource,
     SearchParameter,
     SourceContext,
@@ -32,6 +34,8 @@ export interface MemoryPackage {
 
 export interface MemoryManagerConfig {
     packages: MemoryPackage[];
+    /** A url outside its context, or with more than one answer: answer or fail (`ChoiceConfig`). */
+    choice?: ChoiceConfig;
 }
 
 /**
@@ -70,8 +74,12 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
         Array.isArray(input) || input instanceof Map
             ? { packages: [{ ...MEMORY_PACKAGE, resources: memoryResourceList(input) }] }
             : input;
+    // A misspelt mode is an error when the manager is made, not the default.
+    const choiceSettings = checkedChoice(config.choice);
     const byUrl = new Map<string, IndexEntry[]>();
     const byId = new Map<string, Held>();
+    // The id each resource was given with (or none): `read` answers the reference id instead.
+    const givenIds = new Map<string, unknown>();
     const all: IndexEntry[] = [];
     let seq = 0;
     const packageJsons = new Map<PackageName, PackageJson>();
@@ -115,6 +123,7 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             // A copy of its own: who changes the resource it gave changes nothing here — the
             // revision of a memory manager never moves, so its answers must not either.
             byId.set(refId, { entry, resource: { ...structuredClone(raw), id: refId, resourceType } as Resource });
+            givenIds.set(refId, raw.id);
             all.push(entry);
             if (entry.url) {
                 const list = byUrl.get(entry.url) ?? [];
@@ -124,16 +133,21 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
         });
     }
 
-    // One rule for every manager (pick.ts): a version asked for, else the package of the
-    // reference, its dependencies, then the first entry.
-    const choose = (url: string, options?: LookupOptions): IndexEntry | undefined =>
+    // One rule for every manager (pick.ts; README, "Which entry answers"): a version asked
+    // for, else the package of the reference, else everything it depends on, else everything
+    // held — and among those the most recent version of the resource. Two packages that hold
+    // the same version: the one given first — the entries of a url are held in the order the
+    // packages were given, so no other order is asked for.
+    const choose = (url: string, options?: LookupOptions): Choice | undefined =>
         pickEntry(byUrl.get(url) ?? [], options, (pkg, exact) => {
             // The package in its own version first — on every edge, not only for the package of
             // the reference; by name only when that version is not held and the edge allows it.
             const manifest =
                 manifests.get(`${pkg.name}#${pkg.version}`) ?? (exact ? undefined : packageJsons.get(pkg.name));
-            return manifest?.dependencies as Record<string, string> | undefined;
+            return manifest ? ((manifest.dependencies as Record<string, string> | undefined) ?? {}) : undefined;
         });
+    // What there is to say about a choice (report()), each thing once.
+    const said = new Map<string, ReportEntry>();
 
     // What is answered is a copy: the index is never changed by who asked.
     const entryCopy = (entry: IndexEntry): IndexEntry => ({
@@ -143,7 +157,15 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
 
     const resolveEntry = async (url: string, options?: LookupOptions): Promise<IndexEntry> => {
         const found = choose(url, options);
-        if (found) return entryCopy(found);
+        if (found) {
+            // The resource as it was given, without the reference id `read` puts in.
+            const settled = await settleChoice(url, options, found, choiceSettings, async (entry) => {
+                const { id: _id, ...content } = byId.get(entry.id)?.resource ?? { id: "" };
+                return { ...content, id: givenIds.get(entry.id) };
+            });
+            for (const entry of settled.said) said.set(JSON.stringify(entry), entry);
+            return entryCopy(settled.entry);
+        }
         if ((byUrl.get(url) ?? []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${url}`);
         }
@@ -217,7 +239,7 @@ export function createMemoryManager(input: MemoryManagerConfig | MemoryResources
             if (!pkg) throw new FcmError("PACKAGE_NOT_FOUND", `Package ${name} not found`);
             return structuredClone(pkg);
         },
-        report: () => [],
+        report: () => structuredClone([...said.values()]),
     };
 }
 

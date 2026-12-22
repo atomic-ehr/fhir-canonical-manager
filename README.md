@@ -301,6 +301,7 @@ interface Config {
   dropCache?: boolean;              // Rebuild the cache instead of loading it from disk
   patches?: Partial<Patches>;       // Per-phase handler lists (see "Patches & defect handling")
   packageIndex?: PackageIndexMode;  // How to treat shipped .index.json files (default "use")
+  choice?: ChoiceConfig;            // A url outside its context, or with several answers: answer or fail (see "Which entry answers")
   /** @deprecated use `patches` — equivalent to package/resource handlers */
   preprocessPackage?: (ctx: PreprocessContext) => PreprocessContext;
   /** @deprecated use `packageIndex` */
@@ -421,6 +422,8 @@ const report = manager.report(); // ReportEntry[]
 //   | { kind: "fetched"; url; package; from: "catalog" }   // resolveMissing
 //   | { kind: "fetch-failed"; url; package?; reason }       // resolveMissing: catalog, download or install failed
 //   | { kind: "skipped"; file; reason }                     // a resource file of a package that could not be read
+//   | { kind: "outside-context"; url; context; package?; version? }   // answered from outside the package of the reference
+//   | { kind: "same-version"; url; version?; packages; chosen? }      // one version of a url in several packages
 ```
 
 Returns a record of every defect-handling action taken (index recoveries, exclusions,
@@ -459,19 +462,18 @@ await manager.resolveEntry(
 
 - Only the outer `resolveEntry` / `resolve` installs. The lookup inside it reads the index
   only.
-- `version` and `package` are filters; `sourceContext` never replaces them. Among the
-  entries that pass the filters, the one of the `sourceContext` package itself (name and
-  version) comes first, then one of the packages it depends on (its package.json
-  `dependencies`, breadth first, transitively), and only then the first entry in the order
-  the packages were given. The package of the reference is read in its own version: when
-  another version of it is loaded, its manifest does not choose (the first entry does). The version of a package is not the version of a resource in it.
+- `version` and `package` are filters; `sourceContext` never replaces them. Which of the entries
+  that pass them answers is one rule for every manager — [Which entry answers](#which-entry-answers).
+  A url that is loaded, even outside the context of the reference, is answered from what is loaded:
+  the catalog is asked only for a url nothing loaded answers.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the core packages
   (`hl7.fhir.rN.core` / `expansions` / `elements`) are not installed this way unless `allowCore: true`; with
-  `package` asked for, only that package. Order: the version the package in
-  `sourceContext` pins — directly or through its dependencies, nearest first, as in a
-  lookup — then the version asked for, then the newest (semver: a pre-release is older than
-  its release). A pin is an exact version: a range (`^1.0.0`) ranks nothing.
+  `package` asked for, only that package. Order: the packages the package in `sourceContext`
+  depends on — directly or through its dependencies, nearest first, each in the version that is
+  named (a range, `^1.0.0`, names none) — then the version asked for, then the newest. A catalog
+  knows the versions of packages, not of the resources in them: the first candidate that has the
+  url is installed, and the rule chooses among what is loaded then.
 - The index holds one version of a package. A package that is already installed — by
   `packages`, by hand or by an earlier answer — is never installed again in another
   version: asking for a version of its resource that it does not have is a miss, and what
@@ -557,6 +559,87 @@ console.log(entry);
 // }
 ```
 
+### Which entry answers
+
+Several packages may hold a resource of the same url — the same extension in the core package and
+in the extensions pack, a profile in two versions of an IG. Which of them `resolve(url)` gives is
+one rule, the same for the manager of installed packages, `createMemoryManager` and every layer of
+a chain. It follows the HL7 guidance on canonical versions, kept beside this file as
+[docs/pinning.md](docs/pinning.md) (source: <https://build.fhir.org/ig/FHIR/ig-guidance/en/pinning.html>).
+
+`version` (`url|version`) and `package` are filters: that version, that package, or `NO_MATCH`.
+Among the entries that pass them:
+
+1. **The package the reference is written in** (`sourceContext.package`, name and version)
+   answers, if it has the url.
+2. Else **every package it depends on** — its `package.json` `dependencies`, and theirs, all the
+   way down. All of them are candidates, not the nearest one.
+3. Else, or when the package of the reference is not known (a question from a REST call, a
+   package the manager does not hold), **everything that is loaded**.
+
+Within the step that answers, **the most recent version of the resource** wins:
+
+- The version of a resource is its own `version`. A resource without one has the version of its
+  package (the core packages publish many resources that way); one with neither is the latest.
+- Which is the most recent is told as the guidance says: versions that all look like semver are
+  compared as semver (`10.0.0` after `9.0.0`, a pre-release before its release); versions that all
+  look like dates (`2024-06-30`, `20240630`, `2024`) as dates; anything else — or a set that is
+  not of one kind — alphabetically. One scheme is chosen for the whole set of candidates, so the
+  order is an order. The `date` of a resource is not asked: it changes as resources are copied.
+- The version of a package decides nothing by itself — the question is about the resource.
+
+Two packages that hold **the same version** of a url is a publishing error, the guidance says, and
+leaves the answer open. Here the package named first in the list of packages answers
+(`Config.packages` in the order written, then the local packages as they were added; a package
+that is there only as a dependency comes after them; for a manager in memory — the order of
+`packages`), and `report()` says so: `{ kind: "same-version", url, version, packages, chosen }`.
+
+What the guidance does not decide is a setting, `choice`. The defaults answer and say so:
+
+```typescript
+CanonicalManager({
+    packages: [...],
+    workingDir: "...",
+    choice: {
+        // The url is loaded, but the package of the reference neither has it nor depends on a
+        // package that has — a dependency it does not declare.
+        outsideContext: "loaded",   // default: the most recent loaded answers, and report() gets
+                                    //   { kind: "outside-context", url, context, package, version }
+                                    // "error": FcmError OUTSIDE_CONTEXT
+        // More than one resource could answer, in the step that answers.
+        several: "newest",          // default: the most recent
+                                    // "error": FcmError AMBIGUOUS
+                                    // "errorIfDifferent": AMBIGUOUS unless they are the same resource
+    },
+});
+```
+
+- `"errorIfDifferent"` compares the resources as their packages hold them, patches applied: the
+  same JSON whatever the order of its keys. The version is a part of the resource, so two versions
+  are two resources; what passes is one resource published in several packages.
+- `AMBIGUOUS` and `OUTSIDE_CONTEXT` are not misses: `isNotFound` is false for them, and a chain
+  does not go on to the next manager. A question that names a `version` or a `package` has one
+  answer and is not ambiguous.
+- A misspelt mode is `INVALID_CONFIG` when the manager is made.
+- A thing is said in `report()` once for an index; a new index (a package added, `flushCache`)
+  says it again when it is asked again.
+
+```typescript
+// hl7.fhir.r4.core 4.0.1 and hl7.fhir.uv.extensions.r4 5.2.0 both define patient-birthPlace
+await manager.resolveEntry(BIRTH_PLACE);                                    // 5.2.0 — the most recent loaded
+await manager.resolveEntry(BIRTH_PLACE, { version: "4.0.1" });              // 4.0.1 — asked for
+await manager.resolveEntry(BIRTH_PLACE, {                                   // of what my.ig depends on
+    sourceContext: { package: { name: "my.ig", version: "1.0.0" } },
+});
+```
+
+Not done, and why: the extension `version-resolution-method` of the guidance (`package` /
+`manifest` / `latest` on one reference) and a pinning manifest (a `Parameters` resource) change the
+rule for one reference — that is a question the caller would have to pass with the reference, and
+no caller does yet; `url|*`, `url|@` and `url|?` are instructions to the IG Publisher, not versions.
+A layer of a chain (`resources`, `resolvers`) is asked before the packages and answers for the urls
+it has: the rule runs inside each layer, not across them.
+
 ### Errors: `FcmError` and its `code`
 
 Every error the manager throws on purpose is an `FcmError` with a stable `code`, so a caller
@@ -567,6 +650,8 @@ messages are as before.
 |---|---|
 | `NOT_FOUND` | `resolve` / `resolveEntry`: no resource with this url is in the index |
 | `NO_MATCH` | `resolve` / `resolveEntry`: the url is known, but not in the `version` / `package` asked for |
+| `AMBIGUOUS` | `resolve` / `resolveEntry`: more than one resource could answer and `choice.several` says that is an error. Not a miss: `isNotFound` is false |
+| `OUTSIDE_CONTEXT` | `resolve` / `resolveEntry`: the url is loaded, but neither the package of the reference nor a package it depends on has it, and `choice.outsideContext` is `"error"`. Not a miss |
 | `NOT_INITIALIZED` | a method before `init()` |
 | `INVALID_REFERENCE` | `read()` of an id the index does not know |
 | `READ_FAILED` | a resource file of the index could not be read or parsed (`cause` holds the original error) |
@@ -785,8 +870,8 @@ negative) or for a sum past the exact integers.
 
 The same interface over resources you already hold — for tests, and for callers that need
 no disk and no network. It chooses an entry for a url exactly as `CanonicalManager` does
-(`package` and `version` filter; `sourceContext` puts an entry of its own package first,
-then one of its `dependencies`, transitively; otherwise the first entry), and throws the same `FcmError` codes (`NOT_FOUND`, `NO_MATCH`,
+(`package` and `version` filter; then [Which entry answers](#which-entry-answers); `choice` is
+taken beside `packages`, and `report()` says the same things), and throws the same `FcmError` codes (`NOT_FOUND`, `NO_MATCH`,
 `INVALID_REFERENCE`, `PACKAGE_NOT_FOUND`). Installing (`addPackages`, `addTgzPackage`,
 `addLocalPackage`) is `NOT_SUPPORTED`; a resource without `resourceType` is `INVALID_CONFIG`
 when the manager is created. `read` and `resolve` give a copy.

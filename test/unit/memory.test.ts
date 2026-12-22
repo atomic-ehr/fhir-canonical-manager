@@ -64,14 +64,16 @@ describe("createMemoryManager: a canonical manager over resources in memory", ()
         expect(entry.version).toBe("1.0.0");
     });
 
-    test("as the disk manager chooses: version and package filter; sourceContext puts its own package first", async () => {
+    test("as the disk manager chooses: version and package filter; own package, then its dependencies, then the newest", async () => {
         const m = manager();
-        expect((await m.resolve(B)).version).toBe("1.0.0");
+        // No context: the most recent version of the resource among everything held.
+        expect((await m.resolve(B)).version).toBe("2.0.0");
         expect((await m.resolve(B, { version: "2.0.0" })).version).toBe("2.0.0");
         expect(
             (await m.resolveEntry(B, { sourceContext: { package: { name: "base.ig", version: "2.0.0" } } })).version,
         ).toBe("2.0.0");
-        // A context package that does not hold the url changes nothing — dependencies are not followed.
+        // A context package that does not hold the url: what it depends on answers (base.ig 1.0.0),
+        // not the newest that is held.
         expect(
             (await m.resolveEntry(B, { sourceContext: { package: { name: "my.ig", version: "1.0.0" } } })).version,
         ).toBe("1.0.0");
@@ -197,7 +199,7 @@ describe("withMemoryResources: resources in memory, looked in first, then the ma
         const m = await own();
         expect((await m.resolveEntry(P)).package).toEqual(MEMORY_PACKAGE);
         expect((await m.resolve(P)).version).toBe("9.0.0");
-        expect((await m.resolveEntry(B)).package).toEqual({ name: "base.ig", version: "1.0.0" });
+        expect((await m.resolveEntry(B)).package).toEqual({ name: "base.ig", version: "2.0.0" });
         expect(isNotFound(await caught(m.resolveEntry("http://example.org/none")))).toBe(true);
     });
 
@@ -220,7 +222,7 @@ describe("withMemoryResources: resources in memory, looked in first, then the ma
         const p = await m.resolveEntry(P);
         expect((await m.read(p)).version).toBe("9.0.0");
         const b = await m.resolveEntry(B);
-        expect((await m.read(b)).version).toBe("1.0.0");
+        expect((await m.read(b)).version).toBe("2.0.0");
         const all = await m.searchEntries({ url: P });
         expect(all.map((e) => e.package?.name)).toEqual([MEMORY_PACKAGE.name, "my.ig"]);
         expect((await m.searchEntries({ url: P, package: MEMORY_PACKAGE })).length).toBe(1);

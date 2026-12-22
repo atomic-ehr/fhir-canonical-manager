@@ -8,6 +8,12 @@ export type FcmErrorCode =
     | "NOT_FOUND"
     /** The url is in the index, but no entry matches the given version / package. */
     | "NO_MATCH"
+    /** More than one resource could answer the url, and `Config.choice.several` says that is an
+     * error. Not a miss: `isNotFound` is false. */
+    | "AMBIGUOUS"
+    /** The url is loaded, but neither the package of the reference nor a package it depends on
+     * has it, and `Config.choice.outsideContext` is `"error"`. Not a miss: `isNotFound` is false. */
+    | "OUTSIDE_CONTEXT"
     /** A method was called before `init()`. */
     | "NOT_INITIALIZED"
     /** `read()` got a reference id the index does not know. */

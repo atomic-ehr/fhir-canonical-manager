@@ -1,0 +1,212 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { CanonicalManager, isFcmError, isNotFound } from "../../../src";
+
+// Which entry answers a url (README, "Which entry answers") — over packages on disk.
+const U = "http://example.org/fhir/StructureDefinition/Chosen";
+const caught = async (p: Promise<unknown>): Promise<unknown> =>
+    p.then(
+        () => undefined,
+        (e) => e,
+    );
+
+describe("the manager of installed packages chooses by the rule of pick.ts", () => {
+    const tmpRoot = path.join(process.cwd(), "tmp", "choice-tests");
+    let n = 0;
+    const dir = () => path.join(tmpRoot, `wd-${++n}`);
+    // A local package: its dependencies, and — when `version` is given — one resource of url U
+    // in that version of the resource, with that `max`.
+    const pkg = async (
+        name: string,
+        dependencies: string[] = [],
+        resource?: { version?: string; max?: string },
+    ): Promise<{ name: string; version: string; path: string; dependencies: string[] }> => {
+        const folder = path.join(tmpRoot, "src", name);
+        await fs.mkdir(folder, { recursive: true });
+        await fs.writeFile(path.join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+        const files = resource
+            ? [
+                  {
+                      filename: "StructureDefinition-Chosen.json",
+                      resourceType: "StructureDefinition",
+                      id: "Chosen",
+                      url: U,
+                      ...(resource.version ? { version: resource.version } : {}),
+                  },
+              ]
+            : [];
+        await fs.writeFile(path.join(folder, ".index.json"), JSON.stringify({ "index-version": 1, files }));
+        if (resource) {
+            await fs.writeFile(
+                path.join(folder, "StructureDefinition-Chosen.json"),
+                JSON.stringify({
+                    resourceType: "StructureDefinition",
+                    id: "Chosen",
+                    url: U,
+                    ...(resource.version ? { version: resource.version } : {}),
+                    max: resource.max ?? "1",
+                }),
+            );
+        }
+        return { name, version: "1.0.0", path: folder, dependencies };
+    };
+    const managerOf = async (
+        packages: Awaited<ReturnType<typeof pkg>>[],
+        choice?: Parameters<typeof CanonicalManager>[0]["choice"],
+    ) => {
+        const m = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            // The dependencies are the local packages beside: nothing is asked of a registry.
+            skipLocalDependencyInstall: true,
+            ...(choice ? { choice } : {}),
+        });
+        for (const p of packages) await m.addLocalPackage(p);
+        await m.init();
+        return m;
+    };
+    const from = (name: string) => ({ sourceContext: { package: { name, version: "1.0.0" } } });
+
+    beforeAll(async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(tmpRoot, { recursive: true });
+    });
+    afterAll(async () => {
+        await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    });
+
+    test("own package, then everything it depends on, then everything loaded — the most recent resource each time", async () => {
+        const m = await managerOf([
+            await pkg("ch.old", [], { version: "1.0.0" }),
+            await pkg("ch.mid.dep", [], { version: "2.0.0" }),
+            await pkg("ch.newest", [], { version: "3.0.0" }),
+            await pkg("ch.mid", ["ch.mid.dep@1.0.0", "ch.old@1.0.0"]),
+            await pkg("ch.app", ["ch.mid@1.0.0"]),
+            await pkg("ch.own", ["ch.newest@1.0.0"], { version: "0.5.0" }),
+            await pkg("ch.lonely"),
+        ]);
+        // No context: the newest resource loaded — not the first package by name (ch.mid.dep).
+        expect((await m.resolveEntry(U)).version).toBe("3.0.0");
+        // ch.app → ch.mid → { ch.mid.dep 2.0.0, ch.old 1.0.0 }: the newest of what it depends on.
+        const viaDeps = await m.resolveEntry(U, from("ch.app"));
+        expect([viaDeps.version, viaDeps.package?.name]).toEqual(["2.0.0", "ch.mid.dep"]);
+        // Its own resource first, although what it depends on has a newer one.
+        expect((await m.resolveEntry(U, from("ch.own"))).version).toBe("0.5.0");
+        // A version asked for is that version.
+        expect((await m.resolveEntry(U, { ...from("ch.app"), version: "1.0.0" })).package?.name).toBe("ch.old");
+        expect(m.report().filter((e) => e.kind === "outside-context" || e.kind === "same-version")).toEqual([]);
+
+        // Outside the context: answered from everything loaded, and said — once.
+        for (let i = 0; i < 2; i++) expect((await m.resolveEntry(U, from("ch.lonely"))).version).toBe("3.0.0");
+        expect(m.report().filter((e) => e.kind === "outside-context")).toEqual([
+            {
+                kind: "outside-context",
+                url: U,
+                context: { name: "ch.lonely", version: "1.0.0" },
+                package: { name: "ch.newest", version: "1.0.0" },
+                version: "3.0.0",
+            },
+        ]);
+        // A package that is not installed is no context: nothing more is said.
+        expect((await m.resolveEntry(U, from("ch.not.installed"))).version).toBe("3.0.0");
+        expect(m.report().filter((e) => e.kind === "outside-context")).toHaveLength(1);
+        await m.destroy();
+    });
+
+    test("a resource without a version is of the version of its package", async () => {
+        const m = await managerOf([await pkg("nv.core", [], {}), await pkg("nv.ext", [], { version: "0.9.0" })]);
+        // nv.core 1.0.0 has no version of its own: it counts as 1.0.0, newer than 0.9.0.
+        expect((await m.resolveEntry(U)).package?.name).toBe("nv.core");
+        expect((await m.resolveEntry(U, { version: "1.0.0" })).package?.name).toBe("nv.core");
+        await m.destroy();
+    });
+
+    test("the same version in two packages: the one named first in the list answers, whatever the order of the disk", async () => {
+        const zeta = await pkg("tie.zeta", [], { version: "2.0.0" });
+        const alpha = await pkg("tie.alpha", [], { version: "2.0.0" });
+        // The index reads tie.alpha first (the order of names); the list says tie.zeta.
+        const m = await managerOf([zeta, alpha]);
+        expect((await m.resolveEntry(U)).package?.name).toBe("tie.zeta");
+        expect(m.report().filter((e) => e.kind === "same-version")).toEqual([
+            {
+                kind: "same-version",
+                url: U,
+                version: "2.0.0",
+                packages: [
+                    { name: "tie.zeta", version: "1.0.0" },
+                    { name: "tie.alpha", version: "1.0.0" },
+                ],
+                chosen: { name: "tie.zeta", version: "1.0.0" },
+            },
+        ]);
+        const other = await managerOf([alpha, zeta]);
+        expect((await other.resolveEntry(U)).package?.name).toBe("tie.alpha");
+        // A new index says it again: the report is of the index it was made over.
+        await m.flushCache();
+        await m.init();
+        expect(m.report().filter((e) => e.kind === "same-version")).toEqual([]);
+        await m.resolveEntry(U);
+        expect(m.report().filter((e) => e.kind === "same-version")).toHaveLength(1);
+        await m.destroy();
+        await other.destroy();
+    });
+
+    test("choice.outsideContext: error — OUTSIDE_CONTEXT, not a miss; inside the context it answers", async () => {
+        const m = await managerOf(
+            [
+                await pkg("oc.base", [], { version: "1.0.0" }),
+                await pkg("oc.app", ["oc.base@1.0.0"]),
+                await pkg("oc.lonely"),
+            ],
+            { outsideContext: "error" },
+        );
+        expect((await m.resolveEntry(U, from("oc.app"))).package?.name).toBe("oc.base");
+        expect((await m.resolveEntry(U)).package?.name).toBe("oc.base");
+        const error = await caught(m.resolve(U, from("oc.lonely")));
+        expect(isFcmError(error, "OUTSIDE_CONTEXT")).toBe(true);
+        expect(isNotFound(error)).toBe(false);
+        expect(m.report().filter((e) => e.kind === "outside-context")).toEqual([]);
+        await m.destroy();
+    });
+
+    test("choice.several: error for more than one; errorIfDifferent reads the resources as their packages hold them", async () => {
+        const one = await pkg("sv.one", [], { version: "1.0.0", max: "1" });
+        const same = await pkg("sv.same", [], { version: "2.0.0", max: "1" });
+        const differs = await pkg("sv.differs", [], { version: "3.0.0", max: "*" });
+
+        const strict = await managerOf([one, same], { several: "error" });
+        const ambiguous = await caught(strict.resolveEntry(U));
+        expect(isFcmError(ambiguous, "AMBIGUOUS")).toBe(true);
+        expect(isNotFound(ambiguous)).toBe(false);
+        expect(String((ambiguous as Error).message)).toContain("sv.one#1.0.0");
+        // Named, the question has one answer.
+        expect((await strict.resolveEntry(U, { version: "1.0.0" })).package?.name).toBe("sv.one");
+        expect((await strict.resolveEntry(U, { package: "sv.same" })).version).toBe("2.0.0");
+        await strict.destroy();
+
+        // The version is a part of the resource: two versions are two resources.
+        const lenient = await managerOf([one, same], { several: "errorIfDifferent" });
+        expect(isFcmError(await caught(lenient.resolveEntry(U)), "AMBIGUOUS")).toBe(true);
+        await lenient.destroy();
+
+        // The same resource published in two packages is one answer.
+        const twin = await pkg("sv.twin", [], { version: "1.0.0", max: "1" });
+        const twins = await managerOf([one, twin], { several: "errorIfDifferent" });
+        expect((await twins.resolveEntry(U)).package?.name).toBe("sv.one");
+        await twins.destroy();
+
+        const mixed = await managerOf([one, twin, differs], { several: "errorIfDifferent" });
+        expect(isFcmError(await caught(mixed.resolveEntry(U)), "AMBIGUOUS")).toBe(true);
+        await mixed.destroy();
+    });
+
+    test("a misspelt choice is INVALID_CONFIG when the manager is made", () => {
+        expect(() =>
+            CanonicalManager({ packages: [], workingDir: dir(), choice: { several: "first" as never } }),
+        ).toThrow("choice.several");
+        expect(() =>
+            CanonicalManager({ packages: [], workingDir: dir(), choice: { outsideContext: "warn" as never } }),
+        ).toThrow("choice.outsideContext");
+    });
+});
