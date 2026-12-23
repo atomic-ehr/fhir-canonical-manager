@@ -2,6 +2,8 @@
  * Core public API types for FHIR Canonical Manager
  */
 
+import type { Cache } from "@atomic-ehr/core";
+
 /**
  * What `read` is given: the id of an entry of the index. The id is the manager's own name for
  * one resource of one package — never the `id` of the FHIR resource, which two resources may
@@ -209,6 +211,13 @@ export interface Config {
     skipLocalDependencyInstall?: boolean;
     /** A url outside its context, or with more than one answer: answer or fail (`ChoiceConfig`). */
     choice?: ChoiceConfig;
+    /**
+     * Where the manager keeps what it can compute again (the lists of search parameters):
+     * a cache of `@atomic-ehr/core` (`createCache()`), the one an application shares between
+     * its libraries. Default: one of the manager's own. The index and the packages are not
+     * kept there — they are the manager's state (docs/cache.md).
+     */
+    cache?: Cache;
 }
 
 /**

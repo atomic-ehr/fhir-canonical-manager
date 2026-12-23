@@ -314,6 +314,7 @@ interface Config {
   patches?: Partial<Patches>;       // Per-phase handler lists (see "Patches & defect handling")
   packageIndex?: PackageIndexMode;  // How to treat shipped .index.json files (default "use")
   choice?: ChoiceConfig;            // A url outside its context, or with several answers: answer or fail (see "Which entry answers")
+  cache?: Cache;                    // Where what can be computed again is kept: createCache(), shared with other libraries (docs/cache.md)
   /** @deprecated use `patches` — equivalent to package/resource handlers */
   preprocessPackage?: (ctx: PreprocessContext) => PreprocessContext;
   /** @deprecated use `packageIndex` */
@@ -869,6 +870,12 @@ What the number stands on:
   at the next change (`addLocalPackage`, `addPackages`, `init`). Its `dependencies` are packages of the
   registry (`name@version`); a path there is `INVALID_PACKAGE_REF` — add an archive with `addTgzPackage`
   and a folder with `addLocalPackage`.
+- **What can be computed again is in a cache, the rest is state.** The lists of search parameters (and,
+  for `createXverResolver`, the tables, the type kinds and the definitions) are kept in a cache of
+  `@atomic-ehr/core` — `Config.cache`, the one an application shares between its libraries, or the
+  manager's own — and forgotten whenever the index changes. The index, the packages and `report()` are
+  never there: clearing the cache changes no answer and no `revision()`. Sizes, sharing and why there is
+  no `reload()`: [docs/cache.md](docs/cache.md).
 - **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
   package fetched run one after another; a question asked meanwhile waits and is answered from the new
   index — it does not fail with `NOT_INITIALIZED`.
@@ -1061,8 +1068,10 @@ starts no `resolveMissing` — and takes the `kind` of the resource it reads. Th
 that `targetTypes` reads, call `flushCache()`.
 
 Options `url` (the address pattern, default `DEFAULT_XVER_URL`), `tableFile` (default
-`DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`) and `package` (named in the entries it gives) are
-optional. It reads only the tables it is given and goes to no network.
+`DEFAULT_XVER_TABLE_FILE`, `xver-paths-<X.Y>.json`), `package` (named in the entries it gives) and `cache`
+(where the tables, the type kinds and the definitions are kept — the cache an application shares, default
+one of the resolver's own; [docs/cache.md](docs/cache.md)) are optional. It reads only the tables it is
+given and goes to no network.
 
 ## CLI Reference
 

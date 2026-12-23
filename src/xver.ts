@@ -11,10 +11,13 @@
  * type names between versions. It reads no package on its own and goes to no network.
  */
 
+import { randomUUID } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { createResolver } from "./chain.js";
+import { XVER_DEFINITIONS_KEPT, XVER_TABLES_KEPT, XVER_TARGET_TYPES_KEPT } from "./constants.js";
 import { FcmError, isNotFound } from "./errors.js";
+import { type Cache, cacheOf, ownKeys } from "./kept.js";
 import type { CanonicalManager, IndexEntry, PackageId, Reference, ReportEntry, Resource } from "./types/index.js";
 
 /** One element of a path table: its types, or its child elements; `modifier` — a modifier element. */
@@ -96,6 +99,12 @@ export interface XverResolverConfig {
     url?: RegExp;
     /** The file of a version's table in the folder `tables`. Default `DEFAULT_XVER_TABLE_FILE`. */
     tableFile?: (version: string) => string;
+    /**
+     * Where the tables read, the type kinds asked and the definitions built are kept: a cache
+     * of `@atomic-ehr/core` (`createCache()`), the one an application shares between its
+     * libraries. Default: one of the resolver's own. `flushCache()` forgets this resolver's.
+     */
+    cache?: Cache;
 }
 
 const CORE = "http://hl7.org/fhir/StructureDefinition/";
@@ -153,42 +162,29 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     const tableFile = config.tableFile ?? DEFAULT_XVER_TABLE_FILE;
     const typeMap = config.types ?? DEFAULT_XVER_TYPES;
     const target = majMin(config.fhirVersion);
-    const tables = new Map<string, Promise<XverPathTable | undefined>>();
-    const built = new Map<string, Promise<Resource>>();
+    // What is read and built is kept in the cache (the one given or the resolver's own), under
+    // keys of this resolver, until flushCache. The same question at once is asked once; an
+    // error is never kept.
+    const cache = cacheOf(config.cache, "createXverResolver");
+    // That a version has no table is an answer too, and is kept: `{}`.
+    const tables = cache.namespace<{ table?: XverPathTable }>("fcm.xver.tables", { max: XVER_TABLES_KEPT });
+    const kinds = cache.namespace<NonNullable<XverTargetType>>("fcm.xver.targetTypes", {
+        max: XVER_TARGET_TYPES_KEPT,
+    });
+    const built = cache.namespace<Resource>("fcm.xver.definitions", { max: XVER_DEFINITIONS_KEPT });
+    const kept = ownKeys(randomUUID());
     // How many times flushCache dropped what was built (CanonicalManager.revision).
     let flushed = 0;
     const reported = new Map<string, ReportEntry>();
-    const kinds = new Map<string, Promise<XverTargetType>>();
 
     // What a type name is (config.targetTypes): an answer is kept until flushCache; a miss
     // (`undefined`) and an error are not — the name is asked again next time.
-    const targetTypes = (name: string): Promise<XverTargetType> => {
-        let answer = kinds.get(name);
-        if (!answer) {
-            const asking = Promise.resolve(config.targetTypes(name));
-            const forget = () => {
-                if (kinds.get(name) === asking) kinds.delete(name);
-            };
-            asking.then((kind) => kind === undefined && forget(), forget);
-            kinds.set(name, asking);
-            answer = asking;
-        }
-        return answer;
-    };
+    const targetTypes = (name: string): Promise<XverTargetType> =>
+        kinds.getOrSet(kept.key(name), async () => config.targetTypes(name));
 
-    const tableOf = (version: string): Promise<XverPathTable | undefined> => {
-        let table = tables.get(version);
-        if (!table) {
-            const loading = loadTable(version);
-            // A table that could not be read is read again next time; a table is kept.
-            loading.catch(() => {
-                if (tables.get(version) === loading) tables.delete(version);
-            });
-            tables.set(version, loading);
-            table = loading;
-        }
-        return table;
-    };
+    // A table that could not be read is read again next time; a table is kept.
+    const tableOf = async (version: string): Promise<XverPathTable | undefined> =>
+        (await tables.getOrSet(kept.key(version), async () => ({ table: await loadTable(version) }))).table;
     const loadTable = async (version: string): Promise<XverPathTable | undefined> => {
         if (typeof config.tables !== "string") return config.tables[version];
         const file = Path.join(config.tables, tableFile(version));
@@ -447,19 +443,8 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
         };
     };
 
-    const definition = (url: string): Promise<Resource> => {
-        let sd = built.get(url);
-        if (!sd) {
-            const building = build(url);
-            // A miss is asked again (the answer is cheap), a definition is kept.
-            building.catch(() => {
-                if (built.get(url) === building) built.delete(url);
-            });
-            built.set(url, building);
-            sd = building;
-        }
-        return sd;
-    };
+    // A miss is asked again (the answer is cheap), a definition is kept.
+    const definition = (url: string): Promise<Resource> => built.getOrSet(kept.key(url), () => build(url));
 
     // The definitions are of `fhirVersion` and of `package` (none when not given): a question
     // for another version or package is not this resolver's, and nothing is built for it.
@@ -509,9 +494,11 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
         // The tables, the type kinds and the definitions are read and built again; what
         // report() said stays.
         flushCache: async () => {
-            tables.clear();
-            kinds.clear();
-            built.clear();
+            // This resolver's keys only — the cache may be shared. At once; what is being read
+            // or built meanwhile is given to who asked and not kept.
+            void tables.deleteWhere(kept.mine);
+            void kinds.deleteWhere(kept.mine);
+            void built.deleteWhere(kept.mine);
             flushed += 1;
         },
         // A definition built again may be another one: the tables or the types were read anew.

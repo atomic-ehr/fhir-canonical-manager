@@ -18,9 +18,10 @@ import {
     settingsKeyPart,
 } from "../cache.js";
 import { chainManagers } from "../chain.js";
-import { DEFAULT_REGISTRY } from "../constants.js";
+import { DEFAULT_REGISTRY, SEARCH_PARAMETERS_KEPT } from "../constants.js";
 import { FcmError, isMissingFile } from "../errors.js";
 import { ensureDir, fileExists } from "../fs/index.js";
+import { cacheOf, ownKeys } from "../kept.js";
 import { installLocalFolder } from "../local.js";
 import { createMemoryManager, MEMORY_PACKAGE, memoryResourceList } from "../memory.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
@@ -431,7 +432,15 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // Grows each time the index is built or dropped — every change of what is answered goes
     // through one of the two (CanonicalManager.revision).
     let revision = 0;
-    const searchParamsCache = new Map<string, SearchParameter[]>();
+    // What can be computed again from the index: kept in the cache (the one given or the
+    // manager's own), under keys of this manager, and forgotten whenever the index changes.
+    const searchParameters = cacheOf(config.cache, "CanonicalManager").namespace<SearchParameter[]>(
+        "fcm.searchParameters",
+        { max: SEARCH_PARAMETERS_KEPT },
+    );
+    const kept = ownKeys(randomUUID());
+    // At once, and a list being read meanwhile is not kept: it is of the index that was.
+    const forgetComputed = (): void => void searchParameters.deleteWhere(kept.mine);
 
     // What the index in place said while it was built, and what reading from it has said
     // since. A build fills a list of its own: it is put in place with its index, never before.
@@ -739,7 +748,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         cache = built.record;
         reportEntries = built.said;
         keyInPlace = built.key;
-        searchParamsCache.clear();
+        forgetComputed();
         initialized = true;
         revision += 1;
     };
@@ -758,7 +767,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const destroyNow = (): void => {
         cache = createCacheRecord();
         keyInPlace = undefined;
-        searchParamsCache.clear();
+        forgetComputed();
         // The report explains the index being torn down.
         reportEntries = [];
         initialized = false;
@@ -809,7 +818,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         cache = before.record;
         keyInPlace = before.key;
         reportEntries = before.said;
-        searchParamsCache.clear();
+        forgetComputed();
         initialized = before.ready;
         revision += 1;
     };
@@ -1059,26 +1068,23 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         await settled();
         ensureInitialized();
 
-        // What is kept is never handed out: a caller that changes its list changes no one else's.
-        const kept = searchParamsCache.get(resourceType);
-        if (kept) return structuredClone(kept);
-
-        const asked = revision;
-        // By resourceType, not type: the `type` of a SearchParameter is the kind of the
-        // parameter (token, string, …).
-        const results: SearchParameter[] = [];
-        for (const entry of entriesOf({}).filter((e) => e.resourceType === "SearchParameter")) {
-            const resource = await read(entry);
-            const bases = resource.base || [];
-            if (Array.isArray(bases) && bases.includes(resourceType)) {
-                results.push(resource as unknown as SearchParameter);
+        // Asked twice at once it is read once. The index dropped or built again while the list
+        // is read forgets the key (forgetComputed): the list is the answer of the index it was
+        // asked of, given to who asked, and not kept for the next one.
+        const results = await searchParameters.getOrSet(kept.key(resourceType), async () => {
+            // By resourceType, not type: the `type` of a SearchParameter is the kind of the
+            // parameter (token, string, …).
+            const found: SearchParameter[] = [];
+            for (const entry of entriesOf({}).filter((e) => e.resourceType === "SearchParameter")) {
+                const resource = await read(entry);
+                const bases = resource.base || [];
+                if (Array.isArray(bases) && bases.includes(resourceType)) {
+                    found.push(resource as unknown as SearchParameter);
+                }
             }
-        }
-        results.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-
-        // The index was dropped or built again while the list was read: it is the answer of
-        // the index it was asked of, and is not kept for the next one.
-        if (revision === asked) searchParamsCache.set(resourceType, results);
+            return found.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
+        });
+        // What is kept is never handed out: a caller that changes its list changes no one else's.
         return structuredClone(results);
     };
 

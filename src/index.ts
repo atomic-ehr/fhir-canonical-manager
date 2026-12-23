@@ -5,8 +5,17 @@
 
 // A chain of managers asked in order, and a resolver of your own to put in it
 export { chainManagers, createResolver, type ResolverFunctions } from "./chain.js";
+// The cache a manager keeps in (`Config.cache`): the cache of @atomic-ehr/core, given here so
+// that an application makes one without naming that package (docs/cache.md)
+export {
+    SEARCH_PARAMETERS_KEPT,
+    XVER_DEFINITIONS_KEPT,
+    XVER_TABLES_KEPT,
+    XVER_TARGET_TYPES_KEPT,
+} from "./constants.js";
 // Errors with a stable code (NOT_FOUND, NO_MATCH, …)
 export { FcmError, type FcmErrorCode, isFcmError, isNotFound } from "./errors.js";
+export { type Cache, createCache } from "./kept.js";
 // Re-export main CanonicalManager factory (CanonicalManager is a backward-compatible alias)
 export { createCanonicalManager, createCanonicalManager as CanonicalManager } from "./manager/canonical.js";
 // A manager over resources held in memory (tests, callers that have the resources already)

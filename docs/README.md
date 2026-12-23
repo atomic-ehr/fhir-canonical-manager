@@ -17,6 +17,8 @@ FHIR Canonical Manager (FCM) is a high-performance TypeScript/JavaScript library
 - **[Core API](./api-reference.md)** - Detailed API documentation with examples
 - **[CLI Reference](./cli-reference.md)** - Command-line interface documentation
 - **[Implementation Details](./implementation.md)** - Deep dive into modular implementation
+- **[What a manager keeps](./cache.md)** - State against cache, `Config.cache`, sharing one cache, reading packages again
+- **[Which version answers](./pinning.md)** - The HL7 guidance on canonical versions the manager follows
 - **[Testing Guide](./testing.md)** - Comprehensive testing approach with unit and integration tests
 
 ## Quick Links

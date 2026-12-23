@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **What a manager can compute again is kept in the cache of `@atomic-ehr/core`** (`docs/cache.md`).
+  New option `Config.cache` (and `XverResolverConfig.cache`): the cache an application shares between
+  its libraries (`createCache()`, re-exported here; fhirschema takes the same one). Left out — one of the
+  manager's own; anything else given is `INVALID_CONFIG`. The four hand-made maps are gone: the lists of
+  search parameters (`fcm.searchParameters`) and, for `createXverResolver`, the tables read, the type
+  kinds and the definitions built (`fcm.xver.*`) are namespaces with a fixed size (exported constants
+  `SEARCH_PARAMETERS_KEPT`, `XVER_TABLES_KEPT`, `XVER_TARGET_TYPES_KEPT`, `XVER_DEFINITIONS_KEPT`). Keys
+  carry an id of the manager, so managers over one cache never read each other's values and a change
+  forgets only its own. The index, the packages and `report()` are state and are never in the cache.
+- The same list of search parameters asked twice at once is read once (it was read twice).
+- `@atomic-ehr/core` 0.2.0 is a dependency (it has none of its own).
+- No `reload()`: adding a package again, or `flushCache()` then `init()`, already are whole changes a
+  reader waits for (`docs/cache.md`, "Reading the packages again").
+- A manager is the `Canonicals` port of `@atomic-ehr/core` (checked by a test).
+
 ## 0.1.0
 
 Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong input used to be guessed at.

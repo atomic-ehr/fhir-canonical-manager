@@ -58,5 +58,8 @@
       "pat"
     ],
     "registry": "https://fs.get-ig.org/pkgs/"
+  },
+  "dependencies": {
+    "@atomic-ehr/core": "0.2.0"
   }
 }
