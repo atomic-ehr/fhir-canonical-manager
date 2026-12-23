@@ -286,6 +286,35 @@ describe("the cache of a manager (Config.cache)", () => {
         await m.destroy();
     });
 
+    test("a choice that compares its candidates is made again when a flush removed their files while it was made", async () => {
+        const workingDir = dir();
+        const m = CanonicalManager({
+            packages: [],
+            workingDir,
+            skipLocalDependencyInstall: true,
+            choice: { several: "errorIfDifferent" },
+        });
+        await m.init();
+        // The same definition in two packages: to say they are the same, the choice reads both.
+        await add(m, "shared.same1", [sd(A)]);
+        await add(m, "shared.same2", [sd(A)]);
+        const flushed = () => {
+            for (const name of readdirSync(workingDir)) {
+                if (/^[0-9a-f]{64}$/.test(name)) rmSync(path.join(workingDir, name), { recursive: true, force: true });
+            }
+            return Promise.all([m.flushCache(), m.init()]);
+        };
+
+        const entry = m.resolveEntry(A);
+        await flushed();
+        expect((await entry).url).toBe(A);
+
+        const resolved = m.resolve(A);
+        await flushed();
+        expect((await resolved).id).toBe("SharedA");
+        await m.destroy();
+    });
+
     test("two managers over one cache: each has its own lists, and a change of one forgets only its own", async () => {
         const cache = createCache();
         const one = counting({ cache });

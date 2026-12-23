@@ -24,6 +24,8 @@ After review:
   index read from the new one); now who asked gets the answer of the index that was, and the next
   question gets the new one. When `flushCache()` removed the files of that index under the question,
   the question is asked again of the index in place (docs/cache.md, "An answer is of one index").
+  The same holds for the choice itself: with `choice.several: "errorIfDifferent"` the candidates are
+  read to be compared, and `resolveEntry` / `resolve` asked during a flush were `READ_FAILED`.
 - `createXverResolver().destroy()` forgets what the resolver kept (it was a no-op): nothing of a
   resolver that is done stays in a cache it shares.
 - `cache` must have `namespace`, `clear` and `stats` — an object with only `namespace` is

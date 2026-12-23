@@ -923,31 +923,41 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         canonicalUrl: string,
         options?: LookupOptions,
     ): Promise<{ entry: IndexEntry; record: ExtendedCache; report: ReportEntry[] }> => {
-        await settled();
-        ensureInitialized();
+        for (;;) {
+            await settled();
+            ensureInitialized();
 
-        // A url that nothing loaded answers is looked for in the catalog; one that is loaded,
-        // even outside the context of the reference, is answered from what is loaded.
-        let found = choose(canonicalUrl, options);
-        if (!found && config.resolveMissing && (await installMissingOnce(canonicalUrl, options))) {
-            found = choose(canonicalUrl, options);
-        }
-        if (found) {
-            // The index the choice was made over, and its report: settling may read files, and
-            // an index put meanwhile is another one — what is said of this choice is not said
-            // in its report.
+            // A url that nothing loaded answers is looked for in the catalog; one that is loaded,
+            // even outside the context of the reference, is answered from what is loaded.
+            let found = choose(canonicalUrl, options);
+            if (!found && config.resolveMissing && (await installMissingOnce(canonicalUrl, options))) {
+                found = choose(canonicalUrl, options);
+            }
+            if (!found) {
+                if ((cache.entries[canonicalUrl] || []).length === 0) {
+                    throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
+                }
+                throw new FcmError("NO_MATCH", `No matching resource found for ${canonicalUrl} with given options`);
+            }
+            // The index the choice was made over, and its report: settling may read files
+            // (`several: "errorIfDifferent"` compares the candidates), and an index put meanwhile
+            // is another one — its files may be gone, and what is said of this choice is not said
+            // in its report. Only then the choice is made again, over the index in place.
             const record = cache;
             const report = reportEntries;
-            const settledChoice = await settleChoice(canonicalUrl, options, found, choiceSettings, (entry) =>
-                contentIn(record, entry, report),
-            );
+            let settledChoice: Awaited<ReturnType<typeof settleChoice>>;
+            try {
+                settledChoice = await settleChoice(canonicalUrl, options, found, choiceSettings, (entry) =>
+                    contentIn(record, entry, report),
+                );
+            } catch (error) {
+                await settled();
+                if (record === cache) throw error;
+                continue;
+            }
             for (const entry of settledChoice.said) sayOnce(report, entry);
             return { entry: settledChoice.entry, record, report };
         }
-        if ((cache.entries[canonicalUrl] || []).length === 0) {
-            throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
-        }
-        throw new FcmError("NO_MATCH", `No matching resource found for ${canonicalUrl} with given options`);
     };
 
     const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> =>

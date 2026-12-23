@@ -82,6 +82,10 @@ them before it drops the index). Then the whole question is asked again, of the 
 a change of the index nothing is repeated, so an error of a file that is simply broken is thrown as it
 is.
 
+`resolveEntry` reads files in one case only — `choice.several: "errorIfDifferent"` compares the
+candidates to say whether they differ — and follows the same rule there: the choice is made again when
+the index was replaced while the candidates were read.
+
 `read(entry)` is the other way in: it reads an entry from the index in place, whichever index the entry
 came from. An entry kept across a change may then be `INVALID_REFERENCE` — ask `resolveEntry` again when
 `revision()` has moved.
