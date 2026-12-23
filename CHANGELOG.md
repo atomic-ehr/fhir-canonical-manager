@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
 Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong input used to be guessed at.
 
