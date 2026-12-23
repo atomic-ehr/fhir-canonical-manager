@@ -63,13 +63,28 @@ options.
 
 - `CanonicalManager`: whenever the index changes — a package added, fetched or put back, `destroy`,
   `flushCache`, a new `init`. A list being read at that moment is given to who asked and is not kept:
-  it is the answer of the index that was. A list is read from one index, whole — its entries and its
-  files together; only when the files of that index were removed under it (`flushCache`) is it read
-  again, from the index in place.
+  it is the answer of the index that was.
 - `createXverResolver`: on `flushCache()` and on `destroy()` — the tables, the type kinds and the
   definitions are read and built again when asked next. Call `flushCache()` after the packages
   `targetTypes` reads have changed; `destroy()` a resolver you are done with, so that nothing of it
   stays in a cache it shares.
+
+## An answer is of one index
+
+`resolve`, `search` and `getSearchParametersForResource` find entries and then read their files. Both
+steps are of one index: the index and its report are taken together, and the files are read from that
+index without waiting for a change in between — entries of one index are never read from another. So
+a package replaced while a question is being answered does not mix into the answer: who asked gets the
+answer of the index that was, the next question gets the new one.
+
+One case makes the answer again: the files of that index were removed under it (`flushCache()` removes
+them before it drops the index). Then the whole question is asked again, of the index in place. Without
+a change of the index nothing is repeated, so an error of a file that is simply broken is thrown as it
+is.
+
+`read(entry)` is the other way in: it reads an entry from the index in place, whichever index the entry
+came from. An entry kept across a change may then be `INVALID_REFERENCE` — ask `resolveEntry` again when
+`revision()` has moved.
 
 What is given as `cache` must be a cache — `namespace`, `clear` and `stats`; anything else is
 `INVALID_CONFIG` when the manager is made.

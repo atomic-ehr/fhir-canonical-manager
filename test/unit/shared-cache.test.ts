@@ -243,6 +243,49 @@ describe("the cache of a manager (Config.cache)", () => {
         await m.destroy();
     });
 
+    test("search and resolve are of one index: a package replaced while they are asked does not mix into the answer", async () => {
+        const m = CanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
+        await m.init();
+        await add(m, "shared.search", [sp("old1"), sp("old2")]);
+        const folder = await localPackage("shared.search", [sp("new1"), sp("new2")]);
+        const ids = (resources: { id?: string }[]) => resources.map((r) => r.id).sort();
+
+        // Asked, and the package is added again before the answer: the entries were of the
+        // index that was, and so are the resources.
+        const searched = m.search({});
+        const resolved = m.resolve(sp("old1").url);
+        await m.addLocalPackage({ name: "shared.search", version: "1.0.0", path: folder });
+        expect(ids(await searched)).toEqual(["shared-old1", "shared-old2"]);
+        expect((await resolved).id).toBe("shared-old1");
+
+        expect(ids(await m.search({}))).toEqual(["shared-new1", "shared-new2"]);
+        expect((await m.resolve(sp("new1").url)).id).toBe("shared-new1");
+        await m.destroy();
+    });
+
+    test("search and resolve whose files a flush removed while they were asked are answered by the new index", async () => {
+        const workingDir = dir();
+        const m = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        await m.init();
+        await add(m, "shared.gone", [sp("a"), sp("b")]);
+        // What a flush does first: the installed files go. Then the flush and a new init.
+        const flushed = () => {
+            for (const name of readdirSync(workingDir)) {
+                if (/^[0-9a-f]{64}$/.test(name)) rmSync(path.join(workingDir, name), { recursive: true, force: true });
+            }
+            return Promise.all([m.flushCache(), m.init()]);
+        };
+
+        const searched = m.search({});
+        await flushed();
+        expect((await searched).map((r) => r.id).sort()).toEqual(["shared-a", "shared-b"]);
+
+        const resolved = m.resolve(sp("a").url);
+        await flushed();
+        expect((await resolved).id).toBe("shared-a");
+        await m.destroy();
+    });
+
     test("two managers over one cache: each has its own lists, and a change of one forgets only its own", async () => {
         const cache = createCache();
         const one = counting({ cache });

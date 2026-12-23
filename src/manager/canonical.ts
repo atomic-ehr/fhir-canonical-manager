@@ -917,7 +917,12 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         ...(entry.package ? { package: { ...entry.package } } : {}),
     });
 
-    const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> => {
+    // The entry that answers, with the index it is an entry of and the report of that index:
+    // who reads the entry reads it from that index, not from one put meanwhile.
+    const chosen = async (
+        canonicalUrl: string,
+        options?: LookupOptions,
+    ): Promise<{ entry: IndexEntry; record: ExtendedCache; report: ReportEntry[] }> => {
         await settled();
         ensureInitialized();
 
@@ -937,13 +942,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 contentIn(record, entry, report),
             );
             for (const entry of settledChoice.said) sayOnce(report, entry);
-            return entryCopy(settledChoice.entry);
+            return { entry: settledChoice.entry, record, report };
         }
         if ((cache.entries[canonicalUrl] || []).length === 0) {
             throw new FcmError("NOT_FOUND", `Cannot resolve canonical URL: ${canonicalUrl}`);
         }
         throw new FcmError("NO_MATCH", `No matching resource found for ${canonicalUrl} with given options`);
     };
+
+    const resolveEntry = async (canonicalUrl: string, options?: LookupOptions): Promise<IndexEntry> =>
+        entryCopy((await chosen(canonicalUrl, options)).entry);
 
     const resolve = async (
         canonicalUrl: string,
@@ -953,8 +961,17 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             sourceContext?: SourceContext;
         },
     ): Promise<Resource> => {
-        const entry = await resolveEntry(canonicalUrl, options);
-        return read(entry);
+        // The entry and its resource are of one index. An index replaced between the two may
+        // have had its files removed (flushCache): only then the question is asked again.
+        for (;;) {
+            const { entry, record, report } = await chosen(canonicalUrl, options);
+            try {
+                return await contentIn(record, entry, report);
+            } catch (error) {
+                await settled();
+                if (record === cache) throw error;
+            }
+        }
     };
 
     // The resource of an entry as its package holds it, patches applied. Nothing of the index
@@ -1000,10 +1017,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     type EntryFilter = { kind?: string; url?: string; type?: string; version?: string; package?: PackageId };
 
     // The entries of the index themselves, for the manager's own use.
-    const entriesOf = (params: EntryFilter): IndexEntry[] => {
+    const entriesOf = (params: EntryFilter, record: ExtendedCache = cache): IndexEntry[] => {
         let results: IndexEntry[] = params.url
-            ? (cache.entries[params.url] ?? [])
-            : Object.values(cache.entries).flat();
+            ? (record.entries[params.url] ?? [])
+            : Object.values(record.entries).flat();
         if (params.kind !== undefined) results = results.filter((e) => e.kind === params.kind);
         if (params.type !== undefined) results = results.filter((e) => e.type === params.type);
         if (params.version !== undefined) results = results.filter((e) => e.version === params.version);
@@ -1012,6 +1029,29 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             results = results.filter((e) => e.package?.name === pkg.name && e.package?.version === pkg.version);
         }
         return results;
+    };
+
+    // An answer made of entries and their files is of one index, whole: the index and its
+    // report are taken together and read without waiting for a change in between — entries of
+    // one index are never read from another. An index replaced meanwhile may have had its
+    // files removed (flushCache): only then the whole answer is made again, from the index in
+    // place. Without a change of the index nothing is repeated.
+    const fromOneIndex = async <T>(
+        answer: (record: ExtendedCache, report: ReportEntry[]) => Promise<T>,
+    ): Promise<T> => {
+        for (;;) {
+            await settled();
+            ensureInitialized();
+            const record = cache;
+            try {
+                return await answer(record, reportEntries);
+            } catch (error) {
+                // A change under way may be the reason (a flush removes the files before it
+                // drops the index): wait for it, then see whether the index is still this one.
+                await settled();
+                if (record === cache) throw error;
+            }
+        }
     };
 
     const searchEntries = async (params: EntryFilter): Promise<IndexEntry[]> => {
@@ -1026,11 +1066,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         type?: string;
         version?: string;
         package?: PackageId;
-    }): Promise<Resource[]> => {
-        const entries = await searchEntries(params);
-        const resources = await Promise.all(entries.map((entry) => read(entry)));
-        return resources;
-    };
+    }): Promise<Resource[]> =>
+        fromOneIndex((record, report) =>
+            Promise.all(entriesOf(params, record).map((entry) => contentIn(record, entry, report))),
+        );
 
     const smartSearch = async (
         searchTerms: string[],
@@ -1064,37 +1103,21 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return filterBySmartSearch(results, searchTerms);
     };
 
-    // The list of one index, whole: its entries, its files and its report are taken together
-    // and read without waiting for a change in between — entries of one index are never read
-    // from another. An index replaced meanwhile may have had its files removed (flushCache):
-    // only then the list is read again, from the index in place.
-    const searchParametersIn = async (resourceType: string): Promise<SearchParameter[]> => {
-        for (;;) {
-            await settled();
-            ensureInitialized();
-            const record = cache;
-            const report = reportEntries;
-            try {
-                const found: SearchParameter[] = [];
-                for (const entry of Object.values(record.entries).flat()) {
-                    // By resourceType, not type: the `type` of a SearchParameter is the kind
-                    // of the parameter (token, string, …).
-                    if (entry.resourceType !== "SearchParameter") continue;
-                    const resource = await contentIn(record, entry, report);
-                    const bases = resource.base || [];
-                    if (Array.isArray(bases) && bases.includes(resourceType)) {
-                        found.push(resource as unknown as SearchParameter);
-                    }
+    const searchParametersIn = (resourceType: string): Promise<SearchParameter[]> =>
+        fromOneIndex(async (record, report) => {
+            const found: SearchParameter[] = [];
+            // By resourceType, not type: the `type` of a SearchParameter is the kind of the
+            // parameter (token, string, …).
+            for (const entry of entriesOf({}, record)) {
+                if (entry.resourceType !== "SearchParameter") continue;
+                const resource = await contentIn(record, entry, report);
+                const bases = resource.base || [];
+                if (Array.isArray(bases) && bases.includes(resourceType)) {
+                    found.push(resource as unknown as SearchParameter);
                 }
-                return found.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-            } catch (error) {
-                // A change under way may be the reason (a flush removes the files before it
-                // drops the index): wait for it, then see whether the index is still this one.
-                await settled();
-                if (record === cache) throw error;
             }
-        }
-    };
+            return found.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
+        });
 
     const getSearchParametersForResource = async (resourceType: string): Promise<SearchParameter[]> => {
         await settled();

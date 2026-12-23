@@ -19,9 +19,11 @@
 
 After review:
 
-- A list of search parameters is read from one index, whole. A package replaced while the list was
-  being read could give `INVALID_REFERENCE` (entries of the old index read from the new one); now the
-  old list is given to who asked and the next question is answered by the new index.
+- `resolve`, `search` and `getSearchParametersForResource` answer from one index, whole. A package
+  replaced while one of them was being answered could give `INVALID_REFERENCE` (entries of the old
+  index read from the new one); now who asked gets the answer of the index that was, and the next
+  question gets the new one. When `flushCache()` removed the files of that index under the question,
+  the question is asked again of the index in place (docs/cache.md, "An answer is of one index").
 - `createXverResolver().destroy()` forgets what the resolver kept (it was a no-op): nothing of a
   resolver that is done stays in a cache it shares.
 - `cache` must have `namespace`, `clear` and `stats` — an object with only `namespace` is
