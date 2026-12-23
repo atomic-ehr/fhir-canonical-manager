@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - **What a manager can compute again is kept in the cache of `@atomic-ehr/core`** (`docs/cache.md`).
   New option `Config.cache` (and `XverResolverConfig.cache`): the cache an application shares between
