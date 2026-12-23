@@ -173,7 +173,7 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
     });
     const built = cache.namespace<Resource>("fcm.xver.definitions", { max: XVER_DEFINITIONS_KEPT });
     const kept = ownKeys(randomUUID());
-    // How many times flushCache dropped what was built (CanonicalManager.revision).
+    // How many times flushCache or destroy dropped what was built (CanonicalManager.revision).
     let flushed = 0;
     const reported = new Map<string, ReportEntry>();
 
@@ -448,6 +448,14 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
 
     // The definitions are of `fhirVersion` and of `package` (none when not given): a question
     // for another version or package is not this resolver's, and nothing is built for it.
+    // This resolver's keys only — the cache may be shared. At once; what is being read or built
+    // meanwhile is given to who asked and not kept.
+    const forget = (): void => {
+        void tables.deleteWhere(kept.mine);
+        void kinds.deleteWhere(kept.mine);
+        void built.deleteWhere(kept.mine);
+        flushed += 1;
+    };
     const resolver = createResolver({
         resolveEntry: async (url, options) => {
             // Located first (no definition is built for it): a url it does not have is NOT_FOUND;
@@ -493,14 +501,10 @@ export function createXverResolver(config: XverResolverConfig): CanonicalManager
         ...resolver,
         // The tables, the type kinds and the definitions are read and built again; what
         // report() said stays.
-        flushCache: async () => {
-            // This resolver's keys only — the cache may be shared. At once; what is being read
-            // or built meanwhile is given to who asked and not kept.
-            void tables.deleteWhere(kept.mine);
-            void kinds.deleteWhere(kept.mine);
-            void built.deleteWhere(kept.mine);
-            flushed += 1;
-        },
+        flushCache: async () => forget(),
+        // A resolver that is done leaves nothing of its own in a cache it shares. Asked again
+        // it reads and builds again.
+        destroy: async () => forget(),
         // A definition built again may be another one: the tables or the types were read anew.
         revision: () => flushed,
         report: () => [...reported.values()],

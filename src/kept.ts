@@ -13,7 +13,8 @@ export { type Cache, createCache };
 /** The cache to keep in: the one given, or a new one. Anything else given is an error. */
 export function cacheOf(given: Cache | undefined, where: string): Cache {
     if (given === undefined) return createCache();
-    if (typeof (given as Partial<Cache> | null)?.namespace !== "function") {
+    const methods: (keyof Cache)[] = ["namespace", "clear", "stats"];
+    if (methods.some((method) => typeof (given as Partial<Cache> | null)?.[method] !== "function")) {
         throw new FcmError("INVALID_CONFIG", `${where}: cache is not a cache — give createCache() or leave it out`);
     }
     return given;

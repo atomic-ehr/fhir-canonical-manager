@@ -1064,6 +1064,38 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return filterBySmartSearch(results, searchTerms);
     };
 
+    // The list of one index, whole: its entries, its files and its report are taken together
+    // and read without waiting for a change in between — entries of one index are never read
+    // from another. An index replaced meanwhile may have had its files removed (flushCache):
+    // only then the list is read again, from the index in place.
+    const searchParametersIn = async (resourceType: string): Promise<SearchParameter[]> => {
+        for (;;) {
+            await settled();
+            ensureInitialized();
+            const record = cache;
+            const report = reportEntries;
+            try {
+                const found: SearchParameter[] = [];
+                for (const entry of Object.values(record.entries).flat()) {
+                    // By resourceType, not type: the `type` of a SearchParameter is the kind
+                    // of the parameter (token, string, …).
+                    if (entry.resourceType !== "SearchParameter") continue;
+                    const resource = await contentIn(record, entry, report);
+                    const bases = resource.base || [];
+                    if (Array.isArray(bases) && bases.includes(resourceType)) {
+                        found.push(resource as unknown as SearchParameter);
+                    }
+                }
+                return found.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
+            } catch (error) {
+                // A change under way may be the reason (a flush removes the files before it
+                // drops the index): wait for it, then see whether the index is still this one.
+                await settled();
+                if (record === cache) throw error;
+            }
+        }
+    };
+
     const getSearchParametersForResource = async (resourceType: string): Promise<SearchParameter[]> => {
         await settled();
         ensureInitialized();
@@ -1071,19 +1103,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         // Asked twice at once it is read once. The index dropped or built again while the list
         // is read forgets the key (forgetComputed): the list is the answer of the index it was
         // asked of, given to who asked, and not kept for the next one.
-        const results = await searchParameters.getOrSet(kept.key(resourceType), async () => {
-            // By resourceType, not type: the `type` of a SearchParameter is the kind of the
-            // parameter (token, string, …).
-            const found: SearchParameter[] = [];
-            for (const entry of entriesOf({}).filter((e) => e.resourceType === "SearchParameter")) {
-                const resource = await read(entry);
-                const bases = resource.base || [];
-                if (Array.isArray(bases) && bases.includes(resourceType)) {
-                    found.push(resource as unknown as SearchParameter);
-                }
-            }
-            return found.sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-        });
+        const results = await searchParameters.getOrSet(kept.key(resourceType), () => searchParametersIn(resourceType));
         // What is kept is never handed out: a caller that changes its list changes no one else's.
         return structuredClone(results);
     };

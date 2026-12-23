@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readdirSync, rmSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Canonicals } from "@atomic-ehr/core";
@@ -32,6 +33,14 @@ const caught = (p: Promise<unknown>): Promise<unknown> =>
         () => undefined,
         (e) => e,
     );
+const caughtSync = (act: () => unknown): unknown => {
+    try {
+        act();
+        return undefined;
+    } catch (e) {
+        return e;
+    }
+};
 const U = (v: string, p: string) => `http://hl7.org/fhir/${v}/StructureDefinition/extension-${p}`;
 
 describe("the cache of a manager (Config.cache)", () => {
@@ -88,6 +97,24 @@ describe("the cache of a manager (Config.cache)", () => {
         await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     });
 
+    test("something that only looks like a cache is not one: it must have namespace, clear and stats", () => {
+        const almost = { namespace() {} } as never;
+        expect(
+            isFcmError(
+                caughtSync(() => CanonicalManager({ packages: [], workingDir: dir(), cache: almost })),
+                "INVALID_CONFIG",
+            ),
+        ).toBe(true);
+        expect(
+            isFcmError(
+                caughtSync(() =>
+                    createXverResolver({ tables: {}, fhirVersion: "4.0.1", targetTypes: () => "type", cache: almost }),
+                ),
+                "INVALID_CONFIG",
+            ),
+        ).toBe(true);
+    });
+
     test("what is given must be a cache: anything else is INVALID_CONFIG when the manager is made", () => {
         const wrong = [new Map(), {}, "cache", null] as unknown[];
         for (const cache of wrong) {
@@ -142,6 +169,77 @@ describe("the cache of a manager (Config.cache)", () => {
         count.reads = 0;
         expect(await codes(m)).toEqual(["gender", "name"]);
         expect(count.reads).toBe(2);
+        await m.destroy();
+    });
+
+    test("a list is of one index: a package replaced while it is read does not mix into it, and is not kept", async () => {
+        const folder = await localPackage("shared.swap", [sp("old1"), sp("old2")]);
+        let again: Promise<unknown> | undefined;
+        let armed = false;
+        const m: ReturnType<typeof CanonicalManager> = CanonicalManager({
+            packages: [],
+            workingDir: dir(),
+            skipLocalDependencyInstall: true,
+            patches: {
+                fhirResource: [
+                    () => {
+                        // While the first resource of the list is read, the package is added
+                        // again from its folder — which now holds other files.
+                        if (armed) {
+                            armed = false;
+                            again = m.addLocalPackage({ name: "shared.swap", version: "1.0.0", path: folder });
+                        }
+                        return undefined;
+                    },
+                ],
+            },
+        });
+        await m.init();
+        await m.addLocalPackage({ name: "shared.swap", version: "1.0.0", path: folder });
+        await localPackage("shared.swap", [sp("new1"), sp("new2")]);
+
+        armed = true;
+        expect(await codes(m)).toEqual(["old1", "old2"]);
+        await again;
+        expect(await codes(m)).toEqual(["new1", "new2"]);
+        await m.destroy();
+    });
+
+    test("a list whose files a flush removed while it was read is read again from the new index", async () => {
+        const folder = await localPackage("shared.flushed", [sp("a"), sp("b"), sp("c")]);
+        const workingDir = dir();
+        let again: Promise<unknown> | undefined;
+        let armed = false;
+        const m: ReturnType<typeof CanonicalManager> = CanonicalManager({
+            packages: [],
+            workingDir,
+            skipLocalDependencyInstall: true,
+            patches: {
+                fhirResource: [
+                    () => {
+                        // While the first resource of the list is read: the installed files
+                        // go (what a flush does first), and the flush and a new init are asked.
+                        if (armed) {
+                            armed = false;
+                            for (const name of readdirSync(workingDir)) {
+                                if (/^[0-9a-f]{64}$/.test(name)) {
+                                    rmSync(path.join(workingDir, name), { recursive: true, force: true });
+                                }
+                            }
+                            again = Promise.all([m.flushCache(), m.init()]);
+                        }
+                        return undefined;
+                    },
+                ],
+            },
+        });
+        await m.init();
+        await m.addLocalPackage({ name: "shared.flushed", version: "1.0.0", path: folder });
+
+        armed = true;
+        expect(await codes(m)).toEqual(["a", "b", "c"]);
+        await again;
+        expect(await codes(m)).toEqual(["a", "b", "c"]);
         await m.destroy();
     });
 
@@ -273,6 +371,31 @@ describe("the cache of the cross-version resolver (XverResolverConfig.cache)", (
                 .map((s) => s.name)
                 .sort(),
         ).toEqual(["fcm.xver.definitions", "fcm.xver.tables", "fcm.xver.targetTypes"]);
+    });
+
+    test("a resolver that is destroyed leaves nothing of its own in a cache it shares", async () => {
+        const cache = createCache();
+        const make = (type: string) =>
+            createXverResolver({
+                tables: { "5.0": table(type) },
+                fhirVersion: "4.0.1",
+                targetTypes: () => "type",
+                cache,
+            });
+        const one = make("string");
+        const two = make("code");
+        await typeOf(one);
+        await typeOf(two);
+        const sizes = () => Object.fromEntries(cache.stats().map((s) => [s.name, s.size]));
+        expect(sizes()).toEqual({ "fcm.xver.tables": 2, "fcm.xver.targetTypes": 2, "fcm.xver.definitions": 2 });
+
+        const before = one.revision();
+        await one.destroy();
+        expect(sizes()).toEqual({ "fcm.xver.tables": 1, "fcm.xver.targetTypes": 1, "fcm.xver.definitions": 1 });
+        expect(one.revision()).toBeGreaterThan(before);
+        // Asked again it reads and builds again; the other one was not touched.
+        expect(await typeOf(one)).toEqual([{ code: "string" }]);
+        expect(await typeOf(two)).toEqual([{ code: "code" }]);
     });
 
     test("that a version has no table is an answer and is kept until flushCache; a definition asked twice at once is built once", async () => {

@@ -1050,7 +1050,8 @@ across versions (Invalid). A validator then reports the extension as unknown. Th
 `fhirVersion` and of `package`: a url it has, asked for in another version or package, is `NO_MATCH` (and
 `searchEntries` gives nothing), so the chain goes on to one that has it. What `read` / `resolve` give is a
 copy. A table that could not be read is read again on the next question; `flushCache()` reads the tables and
-builds the definitions again.
+builds the definitions again. `destroy()` forgets what the resolver kept — call it on a resolver you are done
+with, so that nothing of it stays in a cache it shares (`cache`, docs/cache.md).
 
 Types. A `!` before a name in the tables means "existed in R4"; it is taken off (Java 7.0.10 keeps it, so it
 does not check such a type and does not recognise such children — a known difference). Names are renamed

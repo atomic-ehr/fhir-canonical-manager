@@ -63,17 +63,26 @@ options.
 
 - `CanonicalManager`: whenever the index changes — a package added, fetched or put back, `destroy`,
   `flushCache`, a new `init`. A list being read at that moment is given to who asked and is not kept:
-  it is the answer of the index that was.
-- `createXverResolver`: on `flushCache()` — the tables, the type kinds and the definitions are read and
-  built again. Call it after the packages `targetTypes` reads have changed.
+  it is the answer of the index that was. A list is read from one index, whole — its entries and its
+  files together; only when the files of that index were removed under it (`flushCache`) is it read
+  again, from the index in place.
+- `createXverResolver`: on `flushCache()` and on `destroy()` — the tables, the type kinds and the
+  definitions are read and built again when asked next. Call `flushCache()` after the packages
+  `targetTypes` reads have changed; `destroy()` a resolver you are done with, so that nothing of it
+  stays in a cache it shares.
+
+What is given as `cache` must be a cache — `namespace`, `clear` and `stats`; anything else is
+`INVALID_CONFIG` when the manager is made.
 
 ## Reading the packages again — there is no `reload()`
 
 Every way an answer can change already goes through one build-aside-and-swap step, so a separate
 `reload()` would add nothing:
 
-- a package whose source changed — add it again: `addLocalPackage`, `addTgzPackage` and `addPackages`
-  read the source anew, and a failed build leaves the manager as it was;
+- a package whose source changed — add it again: `addLocalPackage`, `addTgzPackage`, and `addPackages`
+  with the path of an archive, read the source anew, and a failed build leaves the manager as it was.
+  A package named by its name (`name`, `name@version`, `name@latest`) or by an address is **not** read
+  again by adding it again: the list of packages is the same, so nothing is built (FHIR-114);
 - everything, from the registry — `flushCache()` then `init()`. Asked one after the other without
   waiting in between, they are one change for a reader: a question asked meanwhile waits for both and
   is answered by the new index.

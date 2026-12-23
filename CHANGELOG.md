@@ -17,6 +17,16 @@
   reader waits for (`docs/cache.md`, "Reading the packages again").
 - A manager is the `Canonicals` port of `@atomic-ehr/core` (checked by a test).
 
+After review:
+
+- A list of search parameters is read from one index, whole. A package replaced while the list was
+  being read could give `INVALID_REFERENCE` (entries of the old index read from the new one); now the
+  old list is given to who asked and the next question is answered by the new index.
+- `createXverResolver().destroy()` forgets what the resolver kept (it was a no-op): nothing of a
+  resolver that is done stays in a cache it shares.
+- `cache` must have `namespace`, `clear` and `stats` — an object with only `namespace` is
+  `INVALID_CONFIG`, not a `TypeError` later.
+
 ## 0.1.0
 
 Hard-coded and silent behaviour removed (FHIR-110). **Breaking** where a wrong input used to be guessed at.
