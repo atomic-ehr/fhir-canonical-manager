@@ -153,7 +153,7 @@ What the manager names, and so what stays:
 - the kept copies of the archives and of the local folders of its list;
 - the packages of its list themselves, where they lie inside these folders: an archive
   `resolveMissing` fetched, and a folder or an archive of your own that you put there and named by its
-  path — with the folder it lies in.
+  path — with the folder it lies in. Named through a link, it stays where it really is.
 
 Everything else in those four places goes — the other records, the other copies, files a build left
 half-written — and the `README.md` of the directory lists the records that are there: a record whose

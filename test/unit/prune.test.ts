@@ -293,6 +293,43 @@ describe("prune()", () => {
     });
 
     test.skipIf(process.platform === "win32")(
+        "a package named through a link stays where it really is: a folder, an archive, a directory reached by a link",
+        async () => {
+            const real = dir();
+            await fs.mkdir(path.join(real, "locals"), { recursive: true });
+            await fs.mkdir(path.join(real, "resolve-missing"), { recursive: true });
+            // The working directory is named through a link, and so are the sources in it.
+            const wd = path.join(tmpRoot, `linked-${n}`);
+            await fs.symlink(real, wd, "dir");
+            await fs.cp(await folder("link-a", A), path.join(real, "locals", "mine"), { recursive: true });
+            await fs.copyFile(
+                await archive("link-b.tgz", "prune.b", B),
+                path.join(real, "resolve-missing", "mine.tgz"),
+            );
+            const source = path.join(tmpRoot, `source-${n}`);
+            await fs.symlink(path.join(real, "locals", "mine"), source, "dir");
+            const tgz = path.join(tmpRoot, `source-${n}.tgz`);
+            await fs.symlink(path.join(real, "resolve-missing", "mine.tgz"), tgz, "file");
+            await fs.mkdir(path.join(real, "locals", "stray"));
+
+            const m = CanonicalManager({ packages: [], workingDir: wd });
+            await m.init();
+            await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+            await m.addTgzPackage({ archivePath: tgz });
+
+            const removed = await m.prune();
+
+            expect(removed).toContain(path.join(wd, "locals", "stray"));
+            expect(existsSync(path.join(real, "locals", "mine", "package.json"))).toBe(true);
+            expect(existsSync(path.join(real, "resolve-missing", "mine.tgz"))).toBe(true);
+            await m.destroy();
+            await m.init();
+            expect((await m.resolve(A)).url).toBe(A);
+            expect((await m.resolve(B)).url).toBe(B);
+        },
+    );
+
+    test.skipIf(process.platform === "win32")(
         "a link in place of a folder of the cache is not followed: nothing is removed through it",
         async () => {
             const wd = dir();

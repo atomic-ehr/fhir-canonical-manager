@@ -207,6 +207,16 @@ const itselfAt = async (path: string): Promise<import("node:fs").Stats | undefin
     }
 };
 
+// Where `path` really is, links followed. Nothing there: undefined.
+const reallyAt = async (path: string): Promise<string | undefined> => {
+    try {
+        return await afs.realpath(path);
+    } catch (error) {
+        if (isMissingFile(error)) return undefined;
+        throw new FcmError("CACHE_FAILED", `Cannot read ${path}`, { cause: error });
+    }
+};
+
 // The README lists the records that are there: a record whose folder is gone is not listed.
 // Read from the directory and not from what a call removed, so a call that failed half-way is
 // put right by the next one. A record is its line and the package lines the manager wrote
@@ -243,8 +253,9 @@ const forgetInReadme = async (root: string): Promise<void> => {
  * (folders named by 64 hex characters), and everything in the folders of kept archives, kept
  * local folders and fetched archives. These names are the manager's; nothing else in the
  * directory is touched. A path that is named, or that holds something named (a package of the
- * list that lies inside one of these folders), stays. A link in place of a record or of one of
- * the three folders is not followed: nothing is removed through it. Returns the absolute paths
+ * list that lies inside one of these folders), stays — named by its own path or through a link
+ * to it. A link in place of a record or of one of the three folders is not followed: nothing is
+ * removed through it. Returns the absolute paths
  * removed, sorted. No working directory: nothing to do; a folder or file that cannot be removed
  * is a failure (CACHE_FAILED) that names it.
  */
@@ -259,12 +270,22 @@ export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<stri
         if (!(await itselfAt(dir))?.isDirectory()) continue;
         for (const entry of await entriesOf(dir)) found.push(Path.join(dir, entry.name));
     }
-    const named = (path: string): boolean => {
-        if (live.has(path)) return true;
+    // A path may be named through a link (a package added by a link to a folder that lies
+    // here; a working directory reached through a link): what is named is also where it
+    // really is, and what is found is also where it really is in the real directory.
+    const names = new Set(live);
+    for (const one of live) {
+        const real = await reallyAt(one);
+        if (real) names.add(real);
+    }
+    const realRoot = (await reallyAt(root)) ?? root;
+    const namedAs = (path: string): boolean => {
+        if (names.has(path)) return true;
         const within = path + Path.sep;
-        for (const one of live) if (one.startsWith(within)) return true;
+        for (const one of names) if (one.startsWith(within)) return true;
         return false;
     };
+    const named = (path: string): boolean => namedAs(path) || namedAs(Path.join(realRoot, Path.relative(root, path)));
     const removed: string[] = [];
     let failure: FcmError | undefined;
     for (const path of found.filter((path) => !named(path)).sort()) {
