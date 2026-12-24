@@ -217,36 +217,48 @@ const reallyAt = async (path: string): Promise<string | undefined> => {
     }
 };
 
-// Every path a path goes through on the way to where it really is: itself, and — for each
-// link in it, the last name or any folder above it — the path that link gives, down to the
-// real one. Read link by link, because each of them has to stay for the path to be read
-// again. It stops at a name that is not there, and at a path it has already been at (links
-// in a circle).
+// How many links one path may go through — what the systems themselves allow before they say
+// "too many levels of symbolic links". Links in a circle, or a link into itself, reach it.
+const MAX_LINKS = 40;
+
+const namesOf = (path: string): string[] => path.split(Path.sep === "\\" ? /[\\/]+/ : "/").filter(Boolean);
+
+// Every path a path goes through on the way to where it really is. Walked name by name, as
+// the system reads it: each name is looked at where the names before it really led, a link
+// is replaced by the names it gives, and `..` goes up from where the walk really is — so a
+// folder a link only passes through (`sub/../mine`) is on the way too. Each of them has to
+// stay for the path to be read again. The walk ends at a name that is not there. More links
+// than a path may have is an error: nothing is known about where such a path leads.
 const waysTo = async (path: string): Promise<string[]> => {
-    const ways = [path];
-    for (let current = path; ; ) {
-        const { root } = Path.parse(current);
-        const names = current.slice(root.length).split(Path.sep).filter(Boolean);
-        let next: string | undefined;
-        let at = root;
-        for (const [i, name] of names.entries()) {
-            at = Path.join(at, name);
-            const itself = await itselfAt(at);
-            if (!itself) return ways;
-            if (!itself.isSymbolicLink()) continue;
-            let target: string;
-            try {
-                target = await afs.readlink(at);
-            } catch (error) {
-                throw new FcmError("CACHE_FAILED", `Cannot read ${at}`, { cause: error });
-            }
-            next = Path.resolve(Path.dirname(at), target, ...names.slice(i + 1));
-            break;
+    const ways = new Set([path]);
+    let at = Path.parse(path).root;
+    const rest = namesOf(path.slice(at.length));
+    let links = 0;
+    while (rest.length > 0) {
+        // `.` and `..` are read by the join, from where the walk really is.
+        const next = Path.join(at, rest.shift() as string);
+        ways.add(next);
+        const itself = await itselfAt(next);
+        if (!itself) break;
+        if (!itself.isSymbolicLink()) {
+            at = next;
+            continue;
         }
-        if (!next || ways.includes(next)) return ways;
-        ways.push(next);
-        current = next;
+        links += 1;
+        if (links > MAX_LINKS) {
+            throw new FcmError("CACHE_FAILED", `Cannot follow ${path}: more than ${MAX_LINKS} links (a circle?)`);
+        }
+        let target: string;
+        try {
+            target = await afs.readlink(next);
+        } catch (error) {
+            throw new FcmError("CACHE_FAILED", `Cannot read ${next}`, { cause: error });
+        }
+        const targetRoot = Path.parse(target).root;
+        if (targetRoot) at = targetRoot;
+        rest.unshift(...namesOf(target.slice(targetRoot.length)));
     }
+    return [...ways];
 };
 
 // The README lists the records that are there: a record whose folder is gone is not listed.
@@ -287,7 +299,8 @@ const forgetInReadme = async (root: string): Promise<void> => {
  * directory is touched. A path that is named, or that holds something named (a package of the
  * list that lies inside one of these folders), stays — named by its own path or through a link
  * to it. A link in place of a record or of one of the three folders is not followed: nothing is
- * removed through it. Returns the absolute paths
+ * removed through it. A named path that goes through more links than a path may have is a
+ * failure before anything is removed. Returns the absolute paths
  * removed, sorted. No working directory: nothing to do; a folder or file that cannot be removed
  * is a failure (CACHE_FAILED) that names it.
  */
@@ -311,13 +324,9 @@ export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<stri
         for (const way of await waysTo(one)) names.add(way);
     }
     const realRoot = (await reallyAt(root)) ?? root;
-    const namedAs = (path: string): boolean => {
-        if (names.has(path)) return true;
-        const within = path + Path.sep;
-        for (const one of names) if (one.startsWith(within)) return true;
-        return false;
-    };
-    const named = (path: string): boolean => namedAs(path) || namedAs(Path.join(realRoot, Path.relative(root, path)));
+    // The ways hold every folder above a named path: what holds something named is named.
+    const named = (path: string): boolean =>
+        names.has(path) || names.has(Path.join(realRoot, Path.relative(root, path)));
     const removed: string[] = [];
     let failure: FcmError | undefined;
     for (const path of found.filter((path) => !named(path)).sort()) {

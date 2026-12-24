@@ -154,7 +154,8 @@ What the manager names, and so what stays:
 - the packages of its list themselves, where they lie inside these folders: an archive
   `resolveMissing` fetched, and a folder or an archive of your own that you put there and named by its
   path — with the folder it lies in. Named through a link, or a link to a link, it stays where it
-  really is, and so does every link on the way.
+  really is, and so does every link and folder on the way. A path that goes through more links than a
+  path may have (links in a circle) is `CACHE_FAILED` before anything is removed.
 
 Everything else in those four places goes — the other records, the other copies, files a build left
 half-written — and the `README.md` of the directory lists the records that are there: a record whose

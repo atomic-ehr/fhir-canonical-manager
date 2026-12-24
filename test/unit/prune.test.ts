@@ -379,25 +379,83 @@ describe("prune()", () => {
         },
     );
 
-    test.skipIf(process.platform === "win32")("a source that is links in a circle does not hang prune()", async () => {
-        const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
-        await m.init();
-        const source = path.join(wd, "locals", "round");
-        await fs.cp(await folder("round-a", A), source, { recursive: true });
-        await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
-        // The source turns into a circle after it was added.
-        await fs.rm(source, { recursive: true, force: true });
-        await fs.symlink("round-2", source);
-        await fs.symlink("round", path.join(wd, "locals", "round-2"));
+    test.skipIf(process.platform === "win32")(
+        "a link that goes up again: the folder it passes through stays, and `..` is read where the walk really is",
+        async () => {
+            const wd = dir();
+            await fs.mkdir(path.join(wd, "locals", "sub"), { recursive: true });
+            await fs.mkdir(path.join(wd, "resolve-missing", "inner"), { recursive: true });
+            // source → locals/sub/../mine: sub is a folder the path only passes through.
+            await fs.cp(await folder("up-a", A), path.join(wd, "locals", "mine"), { recursive: true });
+            const source = path.join(wd, "source");
+            await fs.symlink("locals/sub/../mine", source, "dir");
+            // other → locals/jump/../pkg, and jump → resolve-missing/inner: `..` of it is
+            // resolve-missing, not locals. A folder of that name in locals is not the package.
+            await fs.cp(await folder("up-b", B), path.join(wd, "resolve-missing", "pkg"), { recursive: true });
+            await fs.mkdir(path.join(wd, "locals", "pkg"));
+            await fs.symlink(path.join(wd, "resolve-missing", "inner"), path.join(wd, "locals", "jump"), "dir");
+            const other = path.join(wd, "other");
+            await fs.symlink("locals/jump/../pkg", other, "dir");
 
-        const removed = await m.prune();
+            const m = CanonicalManager({ packages: [], workingDir: wd });
+            await m.init();
+            await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+            await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: other });
 
-        // What the list names, and what it goes through, stays; the answers are of the copy.
-        expect(removed).not.toContain(source);
-        expect(removed).not.toContain(path.join(wd, "locals", "round-2"));
-        expect((await m.resolve(A)).url).toBe(A);
-    });
+            const removed = await m.prune();
+
+            expect(removed).toContain(path.join(wd, "locals", "pkg"));
+            for (const kept of [
+                "locals/sub",
+                "locals/mine",
+                "locals/jump",
+                "resolve-missing/inner",
+                "resolve-missing/pkg",
+            ]) {
+                expect(removed).not.toContain(path.join(wd, kept));
+                expect(existsSync(path.join(wd, kept))).toBe(true);
+            }
+            await m.destroy();
+            await m.init();
+            expect((await m.resolve(A)).url).toBe(A);
+            expect((await m.resolve(B)).url).toBe(B);
+        },
+    );
+
+    test.skipIf(process.platform === "win32")(
+        "a source that became links without end is an error before anything is removed",
+        async () => {
+            for (const turn of ["a circle", "into itself"]) {
+                const wd = dir();
+                const m = CanonicalManager({ packages: [], workingDir: wd });
+                await m.init();
+                const source = path.join(wd, "locals", "round");
+                await fs.cp(await folder(`round-${n}`, A), source, { recursive: true });
+                await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+                await fs.rm(source, { recursive: true, force: true });
+                if (turn === "a circle") {
+                    await fs.symlink("round-2", source);
+                    await fs.symlink("round", path.join(wd, "locals", "round-2"));
+                } else {
+                    // round → round/x: every step gives a longer path, none of them twice.
+                    await fs.symlink("round/x", source);
+                }
+                await fs.writeFile(path.join(wd, "locals", "stray"), "stray");
+                const before = records(wd);
+                expect(before.length).toBeGreaterThan(1);
+
+                const failure = await caught(m.prune());
+
+                expect(isFcmError(failure, "CACHE_FAILED")).toBe(true);
+                expect((failure as Error).message).toContain(source);
+                expect((failure as Error).message).toContain("links");
+                // Nothing was removed, and the answers are there.
+                expect(records(wd)).toEqual(before);
+                expect(existsSync(path.join(wd, "locals", "stray"))).toBe(true);
+                expect((await m.resolve(A)).url).toBe(A);
+            }
+        },
+    );
 
     test.skipIf(process.platform === "win32")(
         "a link in place of a folder of the cache is not followed: nothing is removed through it",
