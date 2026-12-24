@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.2.1
 
 - A package named by an address (`https://…`) or by a tag of the registry (`name`, `name@latest`) is in
   the cache key by what it is, not by how it is named. The manager downloads an address itself, checks
