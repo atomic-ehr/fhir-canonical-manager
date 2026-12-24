@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.1.2
 
 - `provideCanonicals(config)` and `closeCanonicals`: the manager as a step of `system()` of
   `@atomic-ehr/core` — made over `ctx.cache`, initialized when the step returns, destroyed when the
