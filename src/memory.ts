@@ -5,6 +5,7 @@
  * the network. Packages are given whole; adding packages later is not supported.
  */
 
+import { randomUUID } from "node:crypto";
 import { chainManagers } from "./chain.js";
 import { FcmError } from "./errors.js";
 import { type Choice, checkedChoice, pickEntry, settleChoice } from "./pick.js";
@@ -64,12 +65,11 @@ type LookupOptions = { package?: string; version?: string; sourceContext?: Sourc
 
 type Held = { entry: IndexEntry; resource: Resource };
 
-// Each memory manager names its entries in a space of its own: two managers (or a manager and
-// a layer of resources over another one) never share a reference id.
-let managers = 0;
-
 export function createMemoryManager(input: MemoryManagerConfig | MemoryResources): CanonicalManager {
-    const space = `memory-${++managers}`;
+    // Each memory manager names its entries in a space of its own: two managers (or a manager
+    // and a layer of resources over another one) never share a reference id. The name is made
+    // here, not counted in the module: nothing is kept by a module.
+    const space = `memory-${randomUUID()}`;
     const config: MemoryManagerConfig =
         Array.isArray(input) || input instanceof Map
             ? { packages: [{ ...MEMORY_PACKAGE, resources: memoryResourceList(input) }] }

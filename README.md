@@ -6,6 +6,9 @@
 
 A TypeScript package manager for FHIR resources that provides canonical URL resolution. This library helps you discover, resolve, and manage FHIR packages and their resources through a simple, functional API.
 
+> Moving code from an older version (ids, misses, which entry answers, `revision()`, one cache shared
+> with fhirschema): [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
+
 ## Features
 
 - 🚀 **Automatic Package Management** - Automatically installs and manages FHIR packages

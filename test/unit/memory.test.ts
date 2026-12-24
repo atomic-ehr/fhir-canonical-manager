@@ -53,6 +53,34 @@ const manager = () =>
         ],
     });
 
+// A table written out (`new Set(["a", "b"])`) is a constant; a collection made empty is one that grows.
+test("nothing is kept by the module: no counter and no collection that grows at the top of a source file", async () => {
+    const { Glob } = await import("bun");
+    const found: string[] = [];
+    for await (const file of new Glob("src/**/*.ts").scan(".")) {
+        const text = await Bun.file(file).text();
+        for (const [n, line] of text.split("\n").entries()) {
+            if (/^(let|var) /.test(line) || /^const \w+ = new (Map|Set|WeakMap|WeakSet)(<.*>)?\(\)/.test(line)) {
+                found.push(`${file}:${n + 1}: ${line.trim()}`);
+            }
+        }
+    }
+    expect(found).toEqual([]);
+});
+
+test("two managers in memory name their entries apart, each by an id of its own", async () => {
+    const A = "http://example.org/fhir/StructureDefinition/Apart";
+    const sdA = { resourceType: "StructureDefinition", id: "apart", url: A };
+    const one = createMemoryManager([sdA]);
+    const two = createMemoryManager([sdA]);
+    await one.init();
+    await two.init();
+    const first = await one.resolveEntry(A);
+    const second = await two.resolveEntry(A);
+    expect(first.id).not.toBe(second.id);
+    expect(first.id.startsWith("memory-")).toBe(true);
+});
+
 describe("createMemoryManager: a canonical manager over resources in memory", () => {
     test("resolve gives the resource; resolveEntry says which package it is from", async () => {
         const m = manager();

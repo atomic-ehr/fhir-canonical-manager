@@ -1,5 +1,15 @@
 # Changelog
 
+Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
+
+## Unreleased
+
+- `docs/migrating-to-ctx.md`: what to change in code written against an older version — the id of a
+  resource, a miss by its code, which entry answers, `revision()`, one cache, the manager as a step of
+  `system()`. Its examples are compiled with the tests (`test/types/migration.types.ts`).
+- A manager in memory names its entries by an id made when it is created, not by a counter kept in the
+  module: nothing is kept by a module. Entry ids of `createMemoryManager` are opaque as before.
+
 ## 0.1.1
 
 - **What a manager can compute again is kept in the cache of `@atomic-ehr/core`** (`docs/cache.md`).
