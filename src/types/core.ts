@@ -173,6 +173,11 @@ export type PackageIndexMode = "use" | "recover" | "regenerate";
 
 export interface Config {
     packages: string[];
+    /**
+     * The directory the manager works in, and owns: its cache records (folders named by 64 hex
+     * characters), `archives/`, `locals/`, `resolve-missing/` and a `README.md`. A relative
+     * path is resolved when the manager is made.
+     */
     workingDir: string;
     registry?: string;
     dropCache?: boolean;
@@ -303,7 +308,8 @@ export interface CanonicalManager {
      * archives, that its list no longer has. Returns the absolute paths removed. The answers
      * and `revision()` stay as they are. The manager must be initialized (`NOT_INITIALIZED`).
      * Another manager over the same working directory loses its files: call it when the
-     * directory is this manager's alone. A manager with nothing on disk removes nothing.
+     * directory is this manager's alone. A package of the list that lies inside the directory
+     * stays, and a link is not followed. A manager with nothing on disk removes nothing.
      */
     prune(): Promise<string[]>;
     /**

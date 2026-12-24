@@ -260,6 +260,125 @@ describe("prune()", () => {
         expect(existsSync(path.join(wd, "z".repeat(64)))).toBe(true);
     });
 
+    test("a package of the list that lies inside the directory stays: a local folder under locals/, an archive under resolve-missing/", async () => {
+        const wd = dir();
+        await fs.mkdir(path.join(wd, "locals"), { recursive: true });
+        await fs.mkdir(path.join(wd, "resolve-missing", "custom"), { recursive: true });
+        // Sources of the caller's own, put where the manager keeps its copies.
+        const source = path.join(wd, "locals", "mine");
+        await fs.cp(await folder("inside-a", A), source, { recursive: true });
+        const tgz = path.join(wd, "resolve-missing", "custom", "source.tgz");
+        await fs.copyFile(await archive("inside-b.tgz", "prune.b", B), tgz);
+        await fs.writeFile(path.join(wd, "resolve-missing", "stray.tgz"), "not of the list");
+        // A neighbour whose name only begins like a source's is not that source.
+        await fs.mkdir(path.join(wd, "locals", "min"));
+        await fs.mkdir(path.join(wd, "resolve-missing", "cust"));
+
+        const m = CanonicalManager({ packages: [tgz], workingDir: wd });
+        await m.init();
+        await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+
+        const removed = await m.prune();
+
+        expect(removed).toContain(path.join(wd, "resolve-missing", "stray.tgz"));
+        expect(removed).toContain(path.join(wd, "locals", "min"));
+        expect(removed).toContain(path.join(wd, "resolve-missing", "cust"));
+        expect(existsSync(path.join(source, "package.json"))).toBe(true);
+        expect(existsSync(tgz)).toBe(true);
+        // The manager is whole after it is made again from its sources.
+        await m.destroy();
+        await m.init();
+        expect((await m.resolve(A)).url).toBe(A);
+        expect((await m.resolve(B)).url).toBe(B);
+    });
+
+    test.skipIf(process.platform === "win32")(
+        "a link in place of a folder of the cache is not followed: nothing is removed through it",
+        async () => {
+            const wd = dir();
+            const elsewhere = path.join(tmpRoot, `elsewhere-${n}`);
+            await fs.mkdir(path.join(elsewhere, "b".repeat(64)), { recursive: true });
+            await fs.writeFile(path.join(elsewhere, "theirs.tgz"), "theirs");
+            await fs.writeFile(path.join(elsewhere, "README.md"), `- \`${"c".repeat(64)}\` (npm)\n    - x@1.0.0\n`);
+            await fs.mkdir(wd, { recursive: true });
+            for (const name of ["archives", "locals", "resolve-missing"]) {
+                await fs.symlink(elsewhere, path.join(wd, name), "dir");
+            }
+            await fs.symlink(path.join(elsewhere, "b".repeat(64)), path.join(wd, "b".repeat(64)), "dir");
+            await fs.symlink(path.join(elsewhere, "README.md"), path.join(wd, "README.md"), "file");
+
+            // A manager that keeps no copy of its own there: its list is empty.
+            const m = CanonicalManager({ packages: [], workingDir: wd });
+            await m.init();
+
+            expect(await m.prune()).toEqual([]);
+            expect(readdirSync(elsewhere).sort()).toEqual(["README.md", "b".repeat(64), "theirs.tgz"].sort());
+            expect(readFileSync(path.join(elsewhere, "README.md"), "utf-8")).toContain("c".repeat(64));
+            expect(existsSync(path.join(wd, "b".repeat(64)))).toBe(true);
+        },
+    );
+
+    test("the directory is the one named when the manager was made, wherever the process goes afterwards", async () => {
+        const base = path.join(tmpRoot, `base-${++n}`);
+        const next = path.join(base, "next");
+        await fs.mkdir(next, { recursive: true });
+        const cwd = process.cwd();
+        process.chdir(base);
+        try {
+            const m = CanonicalManager({ packages: [], workingDir: "rel" });
+            await m.init();
+            await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("rel-a", A) });
+            expect(records(path.join(base, "rel"))).toHaveLength(2);
+            // Records of somebody else, under the same relative name from another folder.
+            await fs.mkdir(path.join(next, "rel", "d".repeat(64)), { recursive: true });
+
+            process.chdir(next);
+            const removed = await m.prune();
+
+            expect(removed).toHaveLength(1);
+            expect(path.dirname(removed[0] as string)).toBe(await fs.realpath(path.join(base, "rel")));
+            expect(existsSync(path.join(next, "rel", "d".repeat(64)))).toBe(true);
+            expect(records(path.join(base, "rel"))).toHaveLength(1);
+            // And it builds there too.
+            await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: await folder("rel-b", B) });
+            expect(records(path.join(base, "rel"))).toHaveLength(2);
+            expect(existsSync(path.join(next, "rel", "README.md"))).toBe(false);
+        } finally {
+            process.chdir(cwd);
+        }
+    });
+
+    test("the README: only the lines the manager wrote for a record go with it, and a record already gone is forgotten", async () => {
+        const wd = dir();
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("readme-a", A) });
+        await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: await folder("readme-b", B) });
+        const readmePath = path.join(wd, "README.md");
+        const written = readFileSync(readmePath, "utf-8");
+        // An indented note of the reader's own, right after the package line of the record with a.
+        const noted = written.replace("    - prune.a@1.0.0\n- ", "    - prune.a@1.0.0\n  my note\n- ");
+        expect(noted).not.toBe(written);
+        await fs.writeFile(readmePath, noted);
+        // A record that a call before this one removed and did not get to say so.
+        const lines = written.split("\n");
+        const empty = records(wd).find(
+            (key) => lines[lines.findIndex((l) => l.includes(key)) + 1] === "    - _no packages_",
+        );
+        expect(empty).toBeDefined();
+        await fs.rm(path.join(wd, empty as string), { recursive: true, force: true });
+
+        const removed = await m.prune();
+
+        expect(removed).toHaveLength(1);
+        const readme = readFileSync(readmePath, "utf-8");
+        expect(readme).toContain("  my note\n");
+        expect(readme).not.toContain(empty as string);
+        expect(readme).not.toContain("_no packages_");
+        expect(readme).not.toContain(path.basename(removed[0] as string));
+        expect(readme.match(/^- `/gm)).toHaveLength(1);
+    });
+
     test("a manager that is not initialized has nothing to name: NOT_INITIALIZED, and nothing is removed", async () => {
         const wd = dir();
         const first = CanonicalManager({ packages: [], workingDir: wd });
@@ -340,6 +459,10 @@ describe("prune()", () => {
                 expect(isFcmError(failure, "CACHE_FAILED")).toBe(true);
                 expect((failure as Error).message).toContain(stray);
                 expect((failure as Error).cause).toBeDefined();
+                // The README says what is there after a call that failed, too.
+                const readme = readFileSync(path.join(wd, "README.md"), "utf-8");
+                for (const key of readme.match(/[a-f0-9]{64}/g) ?? [])
+                    expect(existsSync(path.join(wd, key))).toBe(true);
             } finally {
                 await fs.chmod(path.join(wd, "archives"), 0o755);
             }

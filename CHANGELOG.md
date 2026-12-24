@@ -12,7 +12,10 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   `README.md` of the directory no longer lists what was removed; a manager that is not initialized is
   `NOT_INITIALIZED`, a path that cannot be removed is `CACHE_FAILED` naming it. Nothing is removed
   without being asked for: the directory must be this manager's alone, another manager over it loses
-  its files (`docs/cache.md`, "What stays on disk, and `prune()`").
+  its files (`docs/cache.md`, "What stays on disk, and `prune()`"). A package of the list that lies
+  inside one of these folders stays; a link in place of one of them is not followed.
+- A relative `workingDir` is resolved when the manager is made: a process that changes its current
+  folder afterwards builds, flushes and prunes in the same directory, not in another one of that name.
 - `fcm prune` (`--json`): the same for `.fcm/` of a project, keeping what the packages of the `fcm`
   section stand on.
 - **Breaking for a manager written by hand:** `CanonicalManager` has `prune(): Promise<string[]>`. One

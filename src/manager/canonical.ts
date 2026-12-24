@@ -334,7 +334,9 @@ type Built = { record: ExtendedCache; said: ReportEntry[]; key: string };
 const IN_PLACE = Symbol("the index in place");
 
 export const createCanonicalManager = (config: Config): CanonicalManager => {
-    const workingDir = config.workingDir;
+    // Where the manager works, as it was named when the manager was made: a relative path is
+    // of the current folder of that moment, whatever the current folder is later.
+    const workingDir = Path.resolve(config.workingDir);
     const packageSpecs = [...(config.packages ?? [])].map(normalizePackageSpec);
     // A misspelt mode is an error when the manager is made, not the default.
     const choiceSettings = checkedChoice(config.choice);
@@ -1379,19 +1381,22 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         });
 
     // What this manager names is what stays: the record of the index in place, the copies of
-    // the archives and local folders of its list, the archives it fetched and still lists.
+    // the archives and local folders of its list — and the packages of the list themselves,
+    // where they are (an archive that was fetched, a path that lies inside the directory).
     // In the queue like every change: nothing of this manager is being built meanwhile.
     const prune = (): Promise<string[]> =>
         exclusive(async () => {
             ensureInitialized();
             const live = new Set<string>();
             if (keyInPlace) live.add(Path.resolve(workingDir, keyInPlace));
-            for (const [path, { kept }] of archives) {
-                live.add(Path.resolve(path));
-                live.add(kept);
-            }
+            for (const { kept } of archives.values()) live.add(kept);
             for (const entry of localPackages.values()) {
+                live.add(entry.config.path);
                 if (entry.read) live.add(entry.read.kept);
+            }
+            // Every archive added or fetched is in the list by its path.
+            for (const spec of packageSpecs) {
+                if (isPathSpec(spec)) live.add(spec);
             }
             return pruneWorkingDir(workingDir, live);
         });

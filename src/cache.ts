@@ -187,6 +187,7 @@ export const FETCHED_DIR = "resolve-missing";
 // A cache record is a folder named by its key, as the manager writes it (lower case).
 const RECORD_NAME = /^[a-f0-9]{64}$/;
 
+// What is in a folder. No folder: nothing.
 const entriesOf = async (dir: string): Promise<import("node:fs").Dirent[]> => {
     try {
         return await afs.readdir(dir, { withFileTypes: true });
@@ -196,24 +197,36 @@ const entriesOf = async (dir: string): Promise<import("node:fs").Dirent[]> => {
     }
 };
 
-// The README lists the records of the directory: a record that was removed is not listed.
-const forgetInReadme = async (root: string, removedKeys: ReadonlySet<string>): Promise<void> => {
-    if (removedKeys.size === 0) return;
+// What `path` itself is — a link is a link, not what it points to. Nothing there: undefined.
+const itselfAt = async (path: string): Promise<import("node:fs").Stats | undefined> => {
+    try {
+        return await afs.lstat(path);
+    } catch (error) {
+        if (isMissingFile(error)) return undefined;
+        throw new FcmError("CACHE_FAILED", `Cannot read ${path}`, { cause: error });
+    }
+};
+
+// The README lists the records that are there: a record whose folder is gone is not listed.
+// Read from the directory and not from what a call removed, so a call that failed half-way is
+// put right by the next one. A record is its line and the package lines the manager wrote
+// under it (`    - …`); any other line is left as it is. A README that is a link is not
+// written through.
+const forgetInReadme = async (root: string): Promise<void> => {
     const readmePath = Path.join(root, "README.md");
+    if (!(await itselfAt(readmePath))?.isFile()) return;
     let existing: string;
     try {
         existing = await afs.readFile(readmePath, "utf-8");
     } catch (error) {
-        if (isMissingFile(error)) return;
         throw new FcmError("CACHE_FAILED", `Cannot read ${readmePath}`, { cause: error });
     }
     const kept: string[] = [];
     let dropping = false;
     for (const line of existing.split("\n")) {
         const record = /^- `([a-f0-9]{64})`/.exec(line);
-        // A record is its line and the indented lines of its packages under it.
-        if (record) dropping = removedKeys.has(record[1] as string);
-        else if (!/^\s+\S/.test(line)) dropping = false;
+        if (record) dropping = !(await itselfAt(Path.join(root, record[1] as string)))?.isDirectory();
+        else if (!/^ {4}- /.test(line)) dropping = false;
         if (!dropping) kept.push(line);
     }
     const next = kept.join("\n");
@@ -226,11 +239,14 @@ const forgetInReadme = async (root: string, removedKeys: ReadonlySet<string>): P
 };
 
 /**
- * Removes from a working directory what `live` (absolute paths) does not name: the cache records,
- * and everything in the folders of kept archives, kept local folders and fetched archives.
- * Nothing else in the directory is touched. Returns the absolute paths removed, sorted. No
- * working directory: nothing to do; a folder or file that cannot be removed is a failure
- * (CACHE_FAILED) that names it.
+ * Removes from a working directory what `live` (absolute paths) does not name: the cache records
+ * (folders named by 64 hex characters), and everything in the folders of kept archives, kept
+ * local folders and fetched archives. These names are the manager's; nothing else in the
+ * directory is touched. A path that is named, or that holds something named (a package of the
+ * list that lies inside one of these folders), stays. A link in place of a record or of one of
+ * the three folders is not followed: nothing is removed through it. Returns the absolute paths
+ * removed, sorted. No working directory: nothing to do; a folder or file that cannot be removed
+ * is a failure (CACHE_FAILED) that names it.
  */
 export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<string>): Promise<string[]> => {
     const root = Path.resolve(workingDir);
@@ -239,20 +255,33 @@ export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<stri
         if (entry.isDirectory() && RECORD_NAME.test(entry.name)) found.push(Path.join(root, entry.name));
     }
     for (const folder of [ARCHIVES_DIR, LOCALS_DIR, FETCHED_DIR]) {
-        for (const entry of await entriesOf(Path.join(root, folder))) found.push(Path.join(root, folder, entry.name));
+        const dir = Path.join(root, folder);
+        if (!(await itselfAt(dir))?.isDirectory()) continue;
+        for (const entry of await entriesOf(dir)) found.push(Path.join(dir, entry.name));
     }
-    const removed = found.filter((path) => !live.has(path)).sort();
-    for (const path of removed) {
+    const named = (path: string): boolean => {
+        if (live.has(path)) return true;
+        const within = path + Path.sep;
+        for (const one of live) if (one.startsWith(within)) return true;
+        return false;
+    };
+    const removed: string[] = [];
+    let failure: FcmError | undefined;
+    for (const path of found.filter((path) => !named(path)).sort()) {
         try {
             await afs.rm(path, { recursive: true, force: true });
+            removed.push(path);
         } catch (error) {
-            throw new FcmError("CACHE_FAILED", `Cannot remove ${path}`, { cause: error });
+            failure = new FcmError("CACHE_FAILED", `Cannot remove ${path}`, { cause: error });
+            break;
         }
     }
-    await forgetInReadme(
-        root,
-        new Set(removed.filter((path) => Path.dirname(path) === root).map((path) => Path.basename(path))),
-    );
+    // What was removed is removed, whether or not all of it could be.
+    if (failure) {
+        await forgetInReadme(root).catch(() => undefined);
+        throw failure;
+    }
+    await forgetInReadme(root);
     return removed;
 };
 

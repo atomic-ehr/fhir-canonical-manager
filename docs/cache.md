@@ -151,11 +151,21 @@ What the manager names, and so what stays:
 
 - the record of the index in place;
 - the kept copies of the archives and of the local folders of its list;
-- the fetched archives its list still has.
+- the packages of its list themselves, where they lie inside these folders: an archive
+  `resolveMissing` fetched, and a folder or an archive of your own that you put there and named by its
+  path — with the folder it lies in.
 
 Everything else in those four places goes — the other records, the other copies, files a build left
-half-written — and the `README.md` of the directory no longer lists the records that were removed.
-Files and folders that are not the cache's are not touched.
+half-written — and the `README.md` of the directory lists the records that are there: a record whose
+folder is gone is taken out, with the package lines the manager wrote under it and nothing else.
+
+**These names are the manager's.** In a working directory a folder named by 64 hex characters, and the
+folders `archives/`, `locals/` and `resolve-missing/`, are the cache: what is in them and is not named
+by the manager is removed. Everything else in the directory is not touched. A link in place of one of
+them is not followed — nothing is removed through it, and a `README.md` that is a link is not rewritten.
+
+**The directory is the one named when the manager was made.** A relative `workingDir` is of the current
+folder of that moment; a process that changes its folder afterwards builds and prunes in the same place.
 
 - **The answers stay.** No index is rebuilt and `revision()` does not move.
 - **It is a change like the others**: it waits for the change before it, and a package being added is
@@ -163,7 +173,7 @@ Files and folders that are not the cache's are not touched.
 - **The manager must be initialized** (`NOT_INITIALIZED`): one that holds no index names nothing, and
   would remove everything — that is `flushCache()`.
 - **A path that cannot be removed is `CACHE_FAILED`**, naming the path, with the cause. What was removed
-  before it stays removed; ask again when the cause is gone.
+  before it stays removed and is no longer listed in the `README.md`; ask again when the cause is gone.
 - A manager with nothing on disk (`createMemoryManager`, `createResolver`, `createXverResolver`)
   removes nothing and answers `[]`; a chain asks each of its managers.
 

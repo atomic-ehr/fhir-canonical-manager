@@ -1207,7 +1207,9 @@ workingDir/
 ```
 
 A folder is kept for every list of packages the directory ever had, and a copy for every archive and
-local folder ever added: `prune()` (`fcm prune`) removes what the manager no longer names.
+local folder ever added: `prune()` (`fcm prune`) removes what the manager no longer names. The folders
+named by 64 hex characters and `archives/`, `locals/`, `resolve-missing/` are the manager's: do not keep
+files of your own in them. A relative `workingDir` is resolved when the manager is made.
 
 The working directory belongs to the manager: it writes a `README.md` there. Do not point
 `workingDir` at the root of a project.
