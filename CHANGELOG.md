@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.2.0
 
 - `prune()`: removes from the working directory what the manager does not name — the cache folders of
   earlier package lists, and the kept copies of archives (`archives/`) and local folders (`locals/`),
