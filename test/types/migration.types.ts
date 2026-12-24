@@ -5,6 +5,7 @@ import { type Canonicals, system } from "@atomic-ehr/core";
 import {
     CanonicalManager,
     chainManagers,
+    closeCanonicals,
     createCache,
     createMemoryManager,
     createResolver,
@@ -12,6 +13,7 @@ import {
     type IndexEntry,
     isFcmError,
     isNotFound,
+    provideCanonicals,
     type Resource,
 } from "../../src";
 
@@ -98,18 +100,7 @@ export async function keptUnderTheRevision(fcm: ReturnType<typeof CanonicalManag
 export async function underOneContext(): Promise<void> {
     const { ctx, destroy } = await system()
         .use(() => ({ cache: createCache() }))
-        .use(
-            async (c) => {
-                const fcm = CanonicalManager({
-                    packages: ["hl7.fhir.r4.core@4.0.1"],
-                    workingDir: ".fcm",
-                    cache: c.cache,
-                });
-                await fcm.init();
-                return { fcm };
-            },
-            { destroy: ({ fcm }) => fcm.destroy() },
-        )
+        .use(provideCanonicals({ packages: ["hl7.fhir.r4.core@4.0.1"], workingDir: ".fcm" }), closeCanonicals)
         .start();
 
     const port: Canonicals = ctx.fcm; // what another library asks of it: resolveEntry, read, revision

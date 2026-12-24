@@ -31,6 +31,8 @@ export {
 export type { ReferenceManager as ReferenceManagerType } from "./reference.js";
 // Re-export reference management (ReferenceManager is a backward-compatible alias)
 export { createReferenceManager, createReferenceManager as ReferenceManager } from "./reference.js";
+// The manager as a step of system() of @atomic-ehr/core
+export { closeCanonicals, provideCanonicals } from "./system.js";
 // Re-export CanonicalManager type interface with T prefix
 export type { CanonicalManager as TCanonicalManager } from "./types/core.js";
 // Re-export all public types

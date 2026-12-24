@@ -157,21 +157,21 @@ as `ctx.fcm`.
 
 ```ts
 import { type Canonicals, system } from "@atomic-ehr/core";
+import { closeCanonicals, createCache, provideCanonicals } from "@atomic-ehr/fhir-canonical-manager";
 
 const { ctx, destroy } = await system()
   .use(() => ({ cache: createCache() }))
-  .use(
-    async (c) => {
-      const fcm = CanonicalManager({ packages, workingDir: ".fcm", cache: c.cache });
-      await fcm.init();
-      return { fcm };
-    },
-    { destroy: ({ fcm }) => fcm.destroy() },
-  )
+  .use(provideCanonicals({ packages, workingDir: ".fcm" }), closeCanonicals)
   .start();
 
 const port: Canonicals = ctx.fcm; // what another library asks of it
 ```
+
+`provideCanonicals(config)` makes the manager over `ctx.cache` and initializes it: the packages are
+installed and indexed when the step returns. `closeCanonicals` destroys it when the system is closed.
+The step takes the options of `CanonicalManager` without `cache` — a `cache` given to it is
+`INVALID_CONFIG`, not an option dropped without a word. The compiler checks the order: the step does
+not typecheck before a step that gives `cache`.
 
 fhirschema adds its steps after this one (`provideSchemas`, `provideFhirpath`, `provideValidator` —
 see its `docs/migrating-to-ctx.md`).

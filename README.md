@@ -879,6 +879,11 @@ What the number stands on:
   manager's own — and forgotten whenever the index changes. The index, the packages and `report()` are
   never there: clearing the cache changes no answer and no `revision()`. Sizes, sharing and why there is
   no `reload()`: [docs/cache.md](docs/cache.md).
+- **The manager is a step of `system()`.** An application that builds one context for several libraries
+  (`system()` of `@atomic-ehr/core`) adds the manager with
+  `.use(provideCanonicals({ packages, workingDir }), closeCanonicals)`: it is made over `ctx.cache`,
+  initialized when the step returns and destroyed when the system is closed. The step takes the options
+  of `CanonicalManager` without `cache`.
 - **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
   package fetched run one after another; a question asked meanwhile waits and is answered from the new
   index — it does not fail with `NOT_INITIALIZED`.

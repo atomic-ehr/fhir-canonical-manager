@@ -59,6 +59,23 @@ the manager is made, so:
 A namespace has one size for everyone in the cache: the sizes are the constants above, exported, not
 options.
 
+An application that builds one context with `system()` of `@atomic-ehr/core` takes the manager as a
+step, over the cache of the context:
+
+```typescript
+import { system } from "@atomic-ehr/core";
+import { closeCanonicals, createCache, provideCanonicals } from "@atomic-ehr/fhir-canonical-manager";
+
+const { ctx, destroy } = await system()
+  .use(() => ({ cache: createCache() }))
+  .use(provideCanonicals({ packages, workingDir }), closeCanonicals)   // ctx.fcm, initialized
+  .start();
+```
+
+`provideCanonicals` takes the options of `CanonicalManager` without `cache` (a `cache` given to it is
+`INVALID_CONFIG`); `closeCanonicals` destroys the manager when the system is closed, and what it kept
+in the cache goes with it.
+
 ## When the cache is forgotten
 
 - `CanonicalManager`: whenever the index changes — a package added, fetched or put back, `destroy`,
