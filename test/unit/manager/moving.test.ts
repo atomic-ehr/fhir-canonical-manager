@@ -97,6 +97,11 @@ describe("a package named by an address or by a tag", () => {
         (await m.resolveEntry(URL_OF(name))).version;
     const records = (workingDir: string): string[] =>
         readdirSync(workingDir).filter((name) => /^[a-f0-9]{64}$/.test(name));
+    // The answers written down: a file an answer.
+    const noted = (workingDir: string): string[] =>
+        existsSync(path.join(workingDir, "moving"))
+            ? readdirSync(path.join(workingDir, "moving")).map((name) => path.join(workingDir, "moving", name))
+            : [];
     const askedFor = (pathname: string): Asked[] => asked.filter((request) => request.path.startsWith(pathname));
     const failure = async (work: () => Promise<unknown>): Promise<{ code?: string; message: string }> =>
         work().then(
@@ -213,7 +218,7 @@ describe("a package named by an address or by a tag", () => {
             const written = (await fs.readdir(workingDir, { recursive: true, withFileTypes: true }))
                 .filter((entry) => entry.isFile() && /\.(json|md)$/.test(entry.name))
                 .map((entry) => path.join(entry.parentPath, entry.name));
-            expect(written).toContain(path.join(workingDir, "moving.json"));
+            expect(noted(workingDir)).toHaveLength(1);
             for (const file of written) expect(readFileSync(file, "utf8")).not.toContain("s3cret");
         });
 
@@ -321,12 +326,12 @@ describe("a package named by an address or by a tag", () => {
             const address = `${base}/files/flushed.tgz`;
             const workingDir = dir();
             const m = await initialized(manager(workingDir, ["tag.flushed", address]));
-            expect(existsSync(path.join(workingDir, "moving.json"))).toBe(true);
+            expect(noted(workingDir)).toHaveLength(2);
 
             (packages["tag.flushed"] as { tags: Record<string, string> }).tags.latest = "2.0.0";
             files["/files/flushed.tgz"] = packageTgz("addr.flushed", "2.0.0");
             await m.flushCache();
-            expect(existsSync(path.join(workingDir, "moving.json"))).toBe(false);
+            expect(noted(workingDir)).toEqual([]);
             await m.init();
 
             expect(await versionOf(m, "tag.flushed")).toBe("2.0.0");
@@ -376,7 +381,8 @@ describe("a package named by an address or by a tag", () => {
             expect(askedFor("/pkgs/tag.secret")[0]?.authorization).toBe(
                 `Basic ${Buffer.from("someone:s3cret-pass").toString("base64")}`,
             );
-            expect(readFileSync(path.join(workingDir, "moving.json"), "utf8")).not.toContain("s3cret");
+            expect(noted(workingDir)).toHaveLength(1);
+            for (const file of noted(workingDir)) expect(readFileSync(file, "utf8")).not.toContain("s3cret");
         });
 
         test("a scoped name is one segment of the address the registry is asked", async () => {
@@ -389,12 +395,55 @@ describe("a package named by an address or by a tag", () => {
             await m.destroy();
         });
 
+        test("a tag is one, however it is written: name and name@latest are the same version, in this manager and the next", async () => {
+            packages["tag.twice"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0", "2.0.0"] };
+            const workingDir = dir();
+            const m = await initialized(manager(workingDir, ["tag.twice"]));
+            expect(await versionOf(m, "tag.twice")).toBe("1.0.0");
+
+            (packages["tag.twice"] as { tags: Record<string, string> }).tags.latest = "2.0.0";
+            expect(await m.addPackages("tag.twice@latest")).toEqual({
+                "tag.twice": { name: "tag.twice", version: "2.0.0" },
+                "tag.twice@latest": { name: "tag.twice", version: "2.0.0" },
+            });
+            expect(await versionOf(m, "tag.twice")).toBe("2.0.0");
+            // Whichever of the two is named again, and wherever it stands in the list.
+            (packages["tag.twice"] as { tags: Record<string, string> }).tags.latest = "1.0.0";
+            await m.addPackages("tag.twice");
+            expect(await versionOf(m, "tag.twice")).toBe("1.0.0");
+            (packages["tag.twice"] as { tags: Record<string, string> }).tags.latest = "2.0.0";
+            await m.addPackages("tag.twice@latest");
+            expect(await versionOf(m, "tag.twice")).toBe("2.0.0");
+            await m.destroy();
+            expect(noted(workingDir)).toHaveLength(1);
+
+            // The tag moves on: what was written down answers, under either name (a new list
+            // is a new record, so the installer does ask the registry — for 2.0.0).
+            (packages["tag.twice"] as { tags: Record<string, string> }).tags.latest = "1.0.0";
+            for (const list of [["tag.twice", "tag.twice@latest"], ["tag.twice"], ["tag.twice@latest"]]) {
+                const later = await initialized(manager(workingDir, list));
+                expect(await versionOf(later, "tag.twice")).toBe("2.0.0");
+                await later.destroy();
+            }
+        });
+
+        test("name@v1.0.0 is a version, as the installer takes it: no tag is asked", async () => {
+            packages["tag.vee"] = { tags: { latest: "2.0.0" }, versions: ["1.0.0", "2.0.0"] };
+            for (const packageManager of ["bun", "npm"] as const) {
+                const workingDir = dir();
+                const m = await initialized(manager(workingDir, ["tag.vee@v1.0.0"], { packageManager }));
+                expect(await versionOf(m, "tag.vee")).toBe("1.0.0");
+                expect(noted(workingDir)).toEqual([]);
+                await m.destroy();
+            }
+        });
+
         test("a version is not asked: nothing is written down for it", async () => {
             packages["tag.pinned"] = { tags: { latest: "2.0.0" }, versions: ["1.0.0", "2.0.0"] };
             const workingDir = dir();
             const m = await initialized(manager(workingDir, ["tag.pinned@1.0.0"]));
             expect(await versionOf(m, "tag.pinned")).toBe("1.0.0");
-            expect(existsSync(path.join(workingDir, "moving.json"))).toBe(false);
+            expect(noted(workingDir)).toEqual([]);
             await m.destroy();
         });
 
@@ -567,20 +616,143 @@ describe("a package named by an address or by a tag", () => {
         });
     });
 
-    test("a moving.json that is not what the manager writes is an error, and flushCache() removes it", async () => {
+    test("an answer written down that is not what the manager writes is an error, and flushCache() removes it", async () => {
         packages["tag.broken"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
-        const workingDir = dir();
-        await fs.mkdir(workingDir, { recursive: true });
-        for (const content of ["not json", "[]", JSON.stringify({ addresses: { a: "../../etc" }, tags: {} })]) {
-            await fs.writeFile(path.join(workingDir, "moving.json"), content);
-            const m = manager(workingDir, ["tag.broken"]);
-            expect(await failure(() => m.init())).toMatchObject({ code: "CACHE_FAILED" });
+        files["/files/broken.tgz"] = packageTgz("addr.broken", "1.0.0");
+        const address = `${base}/files/broken.tgz`;
+        for (const [spec, name, broken] of [
+            ["tag.broken", "tag.broken", { version: "../../etc" }],
+            [address, "addr.broken", { archive: "../../etc" }],
+        ] as const) {
+            const workingDir = dir();
+            await (await initialized(manager(workingDir, [spec]))).destroy();
+            const [file] = noted(workingDir);
+            for (const content of ["not json", "null", "[]", "{}", JSON.stringify(broken)]) {
+                await fs.writeFile(file as string, content);
+                const m = manager(workingDir, [spec]);
+                expect(await failure(() => m.init())).toMatchObject({ code: "CACHE_FAILED" });
+            }
+            const m = manager(workingDir, [spec]);
+            await m.flushCache();
+            await m.init();
+            expect(await versionOf(m, name)).toBe("1.0.0");
+            await m.destroy();
         }
-        const m = manager(workingDir, ["tag.broken"]);
-        await m.flushCache();
-        await m.init();
-        expect(await versionOf(m, "tag.broken")).toBe("1.0.0");
-        await m.destroy();
+    });
+
+    describe("who asks is named nowhere", () => {
+        const secretIn = (error: unknown): boolean => Bun.inspect(error).includes("s3cret");
+
+        test("a reference that is not one and holds an address: the error names it without user, password and query", async () => {
+            for (const spec of [
+                ` https://someone:s3cret@localhost:${server.port}/files/x.tgz?token=s3cret`,
+                `ftp://someone:s3cret@localhost:${server.port}/files/x.tgz?token=s3cret`,
+                `ftp://someone:pass'with"s3cret@localhost:${server.port}/files/x.tgz`,
+            ]) {
+                const error = await failure(() => manager(dir(), [spec]).init());
+                expect(error).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+                expect(error.message).toContain(`://localhost:${server.port}/files/x.tgz`);
+                expect(secretIn(error)).toBe(false);
+            }
+            // An address in it that cannot be read is left out whole.
+            const unread = await failure(() => manager(dir(), [" https://someone:s3cret@[nowhere/x.tgz"]).init());
+            expect(unread).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+            expect(unread.message).toContain("(an address)");
+            expect(secretIn(unread)).toBe(false);
+        });
+
+        test("the scheme of an address is written in any case: HTTP:// is an address, asked as one", async () => {
+            files["/files/upper.tgz"] = packageTgz("addr.upper", "1.0.0");
+            const address = `HTTP://someone:s3cret@localhost:${server.port}/files/upper.tgz`;
+            const m = await initialized(manager(dir(), [address]));
+            expect(await versionOf(m, "addr.upper")).toBe("1.0.0");
+            await m.destroy();
+        });
+
+        test("an address or a registry that is not a url: the error does not hold what was given", async () => {
+            const address = await failure(() => manager(dir(), ["https://someone:s3cret@"]).init());
+            expect(address).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+            expect(secretIn(address)).toBe(false);
+
+            packages["tag.nourl"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
+            // The second reads as a url of the scheme `someone:` — and is not a registry.
+            for (const notOne of ["http://someone:s3cret@", "someone:s3cret@nowhere"]) {
+                for (const list of [["tag.nourl"], ["tag.nourl@1.0.0"]]) {
+                    const registryOf = await failure(async () => manager(dir(), list, { registry: notOne }).init());
+                    expect(registryOf).toMatchObject({ code: "INVALID_CONFIG" });
+                    expect(secretIn(registryOf)).toBe(false);
+                }
+            }
+        });
+
+        test("an install that fails: neither the error nor its cause holds the user and password of the registry", async () => {
+            for (const packageManager of ["bun", "npm"] as const) {
+                for (const password of ["s3cret-pass", "s3cret'pass", "pa'ss s3cret"]) {
+                    const m = manager(dir(), ["missing.pkg@1.2.3"], {
+                        registry: `http://someone:${password}@localhost:${server.port}/pkgs/?token=s3cret`,
+                        packageManager,
+                    });
+                    const error = (await failure(() => m.init())) as {
+                        code?: string;
+                        message: string;
+                        cause?: unknown;
+                    };
+                    expect(error).toMatchObject({ code: "INSTALL_FAILED" });
+                    // What the package manager said is still there to read.
+                    expect(String((error.cause as Error).message)).toContain("missing.pkg");
+                    expect(secretIn(error)).toBe(false);
+                    expect(secretIn(error.cause)).toBe(false);
+                }
+            }
+        });
+
+        test("fcm init says so when it writes an address with a user, a password or a query into package.json", async () => {
+            packages["cli.who"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
+            files["/files/cli-who.tgz"] = packageTgz("addr.cliwho", "1.0.0");
+            const warnings = async (args: string[]): Promise<string[]> =>
+                (await catchConsole(() => initCommand(args))).filter((line) => line.startsWith("ERROR: Warning"));
+            await changeWorkDir(dir(), async () => {
+                expect(await warnings(["cli.who", "--registry", registry])).toEqual([]);
+                expect(await warnings([`${base}/files/cli-who.tgz`])).toEqual([]);
+            });
+            await changeWorkDir(dir(), async () => {
+                const said = await warnings([
+                    "cli.who",
+                    "--registry",
+                    `http://someone:s3cret@localhost:${server.port}/pkgs/`,
+                ]);
+                expect(said).toHaveLength(1);
+                expect(said[0]).toContain("(fcm.registry)");
+                expect(said[0]).not.toContain("s3cret");
+            });
+            await changeWorkDir(dir(), async () => {
+                const said = await warnings([`${base}/files/cli-who.tgz?token=s3cret`, "--registry", registry]);
+                expect(said).toHaveLength(1);
+                expect(said[0]).toContain("(fcm.packages)");
+                expect(said[0]).not.toContain("s3cret");
+            });
+        });
+    });
+
+    test("managers over one directory at the same time: each answer is written down, none is lost", async () => {
+        const addresses = [1, 2, 3, 4, 5, 6].map((i) => {
+            files[`/files/many-${i}.tgz`] = packageTgz(`addr.many${i}`, "1.0.0");
+            return `${base}/files/many-${i}.tgz`;
+        });
+        const workingDir = dir();
+        await Promise.all(
+            addresses.map(async (address) => (await initialized(manager(workingDir, [address]))).destroy()),
+        );
+        expect(noted(workingDir)).toHaveLength(6);
+
+        for (const i of [1, 2, 3, 4, 5, 6]) files[`/files/many-${i}.tgz`] = packageTgz(`addr.many${i}`, "2.0.0");
+        asked = [];
+        for (const [i, address] of addresses.entries()) {
+            const later = await initialized(manager(workingDir, [address]));
+            expect(await versionOf(later, `addr.many${i + 1}`)).toBe("1.0.0");
+            await later.destroy();
+        }
+        expect(asked).toEqual([]);
     });
 });
 

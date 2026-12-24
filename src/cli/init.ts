@@ -1,9 +1,22 @@
 import * as path from "node:path";
+import { addressNamesWhoAsks } from "../cache.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
 import { CanonicalManager } from "../index.js";
+import { isAddressSpec } from "../manager/package-spec.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./index.js";
 
 const withSlash = (registry: string): string => (registry.endsWith("/") ? registry : `${registry}/`);
+
+// An address the command was given goes into package.json as it was given — a file of the
+// project, read by whoever reads the project. One that names who asks is said, by the field
+// it went into and never by its text.
+const namesWhoAsks = (address: string): boolean => {
+    try {
+        return addressNamesWhoAsks(new URL(address));
+    } catch {
+        return false;
+    }
+};
 
 /**
  * `fcm init [packages...] [--registry url]`: the packages are installed and indexed by the
@@ -61,6 +74,15 @@ export async function initCommand(args: string[]): Promise<void> {
     await savePackageJson(next);
     if (!existing) {
         console.log("Created package.json");
+    }
+    const written = [
+        ...(registry !== undefined && namesWhoAsks(registry) ? ["fcm.registry"] : []),
+        ...(positional.some((spec) => isAddressSpec(spec) && namesWhoAsks(spec)) ? ["fcm.packages"] : []),
+    ];
+    if (written.length > 0) {
+        console.error(
+            `Warning: package.json now holds an address with a user name, a password or a query (${written.join(", ")}) — whoever reads the file reads them.`,
+        );
     }
 
     console.log("\nInstalled packages:");

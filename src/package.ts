@@ -7,9 +7,10 @@ import { type ExecOptions, exec, execSync } from "node:child_process";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { promisify } from "node:util";
+import { addressWithoutCredentials, textWithoutCredentials } from "./cache.js";
 import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
-import { isValidPackageRef } from "./manager/package-spec.js";
+import { isAddressSpec, isValidPackageRef } from "./manager/package-spec.js";
 import { applyPatches } from "./patches.js";
 import type { PackageJson, PackageManager, PackageName, PackagePatch, PatchReportSink } from "./types/index.js";
 
@@ -47,7 +48,7 @@ const ensurePackageJson = async (pwd: string) => {
  */
 const parsePackageName = (pkg: string): string => {
     // Handle URLs
-    if (pkg.startsWith("http://") || pkg.startsWith("https://")) {
+    if (isAddressSpec(pkg)) {
         return pkg;
     }
     // Handle scoped packages @scope/name@version
@@ -98,6 +99,20 @@ export const readPatchedPackageJson = async (
     } catch (error) {
         throw new FcmError("PACKAGE_INVALID", `A patch failed on ${pkg.name}@${pkg.version}`, { cause: error });
     }
+};
+
+// The registry as the command line holds it — as it was given, a quote in it escaped — is
+// replaced by where it points: a password with a space in it is not an address a text could
+// be searched for (textWithoutCredentials takes an address up to the space).
+const withoutRegistryAsGiven = (text: string, registry?: string): string => {
+    if (!registry) return text;
+    let named: string;
+    try {
+        named = addressWithoutCredentials(new URL(registry));
+    } catch {
+        named = "(the registry)";
+    }
+    return text.replaceAll(shellEscape(registry), named);
 };
 
 /**
@@ -169,7 +184,7 @@ export const installPackages = async (
         }
 
         if (!isValidPackageRef(pkg)) {
-            throw new FcmError("INVALID_PACKAGE_REF", `Invalid package reference: ${pkg}`);
+            throw new FcmError("INVALID_PACKAGE_REF", `Invalid package reference: ${textWithoutCredentials(pkg)}`);
         }
 
         try {
@@ -195,11 +210,16 @@ export const installPackages = async (
                 }
             }
         } catch (err) {
-            // Nothing is printed here: the error is thrown, with its cause. The message of a
-            // package manager that failed holds its command line — and in it the address of
-            // the registry as it was given, user and token included.
+            // Nothing is printed here: the error is thrown, with its cause. What a package
+            // manager that failed says holds its command line and its output — and in them
+            // the address of the registry as it was given, user and token included: the cause
+            // is what it said with every address written without who asks, not its error
+            // (which holds the same command line in its fields).
             if (err instanceof FcmError) throw err;
-            throw new FcmError("INSTALL_FAILED", `Failed to install package ${pkg}`, { cause: err });
+            const said = err instanceof Error ? err.message : String(err);
+            throw new FcmError("INSTALL_FAILED", `Failed to install package ${textWithoutCredentials(pkg)}`, {
+                cause: new Error(textWithoutCredentials(withoutRegistryAsGiven(said, registry))),
+            });
         }
     };
 

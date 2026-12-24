@@ -2,7 +2,7 @@ import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { FcmError } from "./errors.js";
 import { byName, ensureDir, fileExists } from "./fs/index.js";
-import { isPathSpec, parsePackageRef } from "./manager/package-spec.js";
+import { isAddressSpec, isPathSpec, parsePackageRef } from "./manager/package-spec.js";
 import type { IndexFile, IndexFileEntry, LocalPackageConfig, PackageId } from "./types/index.js";
 
 interface FhirResource {
@@ -117,7 +117,7 @@ export const installLocalFolder = async (config: LocalPackageConfig, destPath: s
             }
             // A package named by its address has no name to write here: it is installed as it
             // is given, and the manifest of the local package does not list it.
-            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) continue;
+            if (isAddressSpec(trimmed)) continue;
             // Anything else is name@version, or an error — not a dependency left out.
             const parsed = parsePackageRef(trimmed);
             if (!dependencyMap[parsed.name]) {

@@ -918,10 +918,12 @@ What the number stands on:
   downloaded by the manager itself, checked to be a package and kept as an archive
   (`<workingDir>/archives/<sha256>.tgz`): from there on it is an archive like one added from a file — in
   the cache key by its bytes, installed from the kept copy. A tag of the registry — `name`, `name@latest`,
-  any version that does not begin with a digit — is asked of the registry (`dist-tags`) before the key is
-  computed: the key holds the version the tag pointed at, and that version is what is installed. Both
-  answers are written down in `<workingDir>/moving.json`, so a later manager over the same directory
-  builds the same list without the network. They are asked again when the package is named again —
+  anything after the `@` that does not begin with a digit (`name@v1.0.0` is the version 1.0.0, as the
+  installers take it) — is asked of the registry (`dist-tags`) before the key is computed: the key holds
+  the version the tag pointed at, and that version is what is installed. A tag is one however it is
+  written: `name` and `name@latest` in one list are the same version. Each answer is written down in a
+  file of its own under `<workingDir>/moving/`, so a later manager over the same directory builds the
+  same list without the network, and managers that ask at the same time do not write over each other. They are asked again when the package is named again —
   `addPackages` with the same name or address, `addLocalPackage` for its `dependencies`, `fcm init <package>`
   — and after `flushCache()`; with `dropCache` nothing written down is read. What is new then is another
   package set and a new `revision()`; what is the same builds nothing.
@@ -1212,7 +1214,7 @@ workingDir/
 ├── archives/<sha256>.tgz     # the bytes of every archive that was added
 ├── locals/<sha256>/          # the files of every local folder that was added
 ├── resolve-missing/*.tgz     # the archives `resolveMissing` fetched
-├── moving.json               # what an address served and what a tag pointed at, when asked
+├── moving/*.json             # what an address served and what a tag pointed at, a file an answer
 └── README.md                 # the cache folders and their packages, written by the manager
 ```
 

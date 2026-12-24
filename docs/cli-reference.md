@@ -49,7 +49,9 @@ fcm init [packages...] [options]
    tag (`name`, `name@latest`) is asked of the registry anew. `fcm init` without packages builds what
    `.fcm/` wrote down the last time — no network when nothing is missing.
 4. Only then `package.json` is written. Packages that do not install leave it as it was, and the
-   error is the error of the install.
+   error is the error of the install. The registry and an address are written as they were given: when
+   one holds a user name, a password or a query, a warning names the field (`fcm.registry`,
+   `fcm.packages`) — keep such a `package.json` out of a shared repository.
 
 #### Examples
 ```bash

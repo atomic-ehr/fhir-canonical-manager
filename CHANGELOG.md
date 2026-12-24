@@ -10,12 +10,22 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   registry (`dist-tags`) and the version it points at is what the key holds and what is installed. Before,
   the key held the name: what an address served later, or a new `latest`, was not seen until the cache
   was flushed — and whether a second machine got the same packages depended on the day.
-- Both answers are written down in `<workingDir>/moving.json` and read by the next manager over the same
-  directory: a warm start asks nothing of the network. They are asked again by `addPackages` with the
+- Each answer is written down in a file of its own under `<workingDir>/moving/` and read by the next
+  manager over the same directory: a warm start asks nothing of the network, and managers that ask at the
+  same time do not lose each other's answers. A tag is one however it is written (`name` and
+  `name@latest` get the same version); `name@v1.2.3` is a version, as the installers take it. They are asked again by `addPackages` with the
   same name or address, by `addLocalPackage` for its `dependencies`, by `fcm init <package>`, and after
   `flushCache()`. A new answer is a new package set and a new `revision()`.
 - A tag the registry does not have is `INSTALL_FAILED` before anything is installed. A user and password
   in an address are sent as a header; no message names them or the query of the address.
+- No error holds who asks any more: a reference that is not one and has an address in it is named
+  without user, password and query; when a package manager fails, the `cause` of `INSTALL_FAILED` is what
+  it said with every address rewritten that way (before, it was the error of the child process, command
+  line and registry password included); a registry or an address that is not a url is an error without
+  a `cause`. `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG`). The scheme of an address is
+  taken in any case (`HTTP://…`).
+- `fcm init` prints a warning when the address it writes into `package.json` (`fcm.registry`, a package
+  named by address) holds a user name, a password or a query.
 - The installer is never given an address: a registry that the installer reached and the process cannot
   (`fetch`) no longer installs a package by address.
 

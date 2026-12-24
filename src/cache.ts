@@ -30,12 +30,40 @@ export const addressWithoutCredentials = (address: URL): string => {
     return url.href;
 };
 
+// Anything written scheme://… up to a space: a password may hold a quote, so a quote does not
+// end an address (the text after the address, up to the space, is taken with it).
+const ADDRESS_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+
+/** A text that is shown or thrown — a reference that is not one, the output of a package
+ *  manager — with every address in it written without who asks. An address that cannot be
+ *  read is left out whole. */
+export const textWithoutCredentials = (text: string): string =>
+    text.replace(ADDRESS_IN_TEXT, (address) => {
+        try {
+            return addressWithoutCredentials(new URL(address));
+        } catch {
+            return "(an address)";
+        }
+    });
+
+/** True when an address holds who asks, or may: a user name, a password, a query, a fragment. */
+export const addressNamesWhoAsks = (address: URL): boolean =>
+    address.username !== "" || address.password !== "" || address.search !== "" || address.hash !== "";
+
 export const registryUrl = (registry: string): URL => {
+    let url: URL | undefined;
     try {
-        return new URL(registry);
-    } catch (error) {
-        throw new FcmError("INVALID_CONFIG", "Config.registry is not a url", { cause: error });
+        url = new URL(registry);
+    } catch {
+        // No cause: the error of URL holds what it was given (`input`), the user and the
+        // password with it.
     }
+    // `someone:secret@host` reads as a url of the scheme `someone:` — it is not a registry,
+    // and nothing of it can be written without who asks.
+    if (url?.protocol !== "http:" && url?.protocol !== "https:") {
+        throw new FcmError("INVALID_CONFIG", "Config.registry is not an http(s) url");
+    }
+    return url;
 };
 
 /**
@@ -191,8 +219,8 @@ export const saveCacheRecordToDisk = async (
 export const ARCHIVES_DIR = "archives";
 export const LOCALS_DIR = "locals";
 export const FETCHED_DIR = "resolve-missing";
-/** What the moving names of the lists were when they were asked (src/moving.ts). */
-export const MOVING_FILE = "moving.json";
+/** What the moving names of the lists were when they were asked, a file an answer (src/moving.ts). */
+export const MOVING_DIR = "moving";
 
 // A cache record is a folder named by its key, as the manager writes it (lower case).
 const RECORD_NAME = /^[a-f0-9]{64}$/;
@@ -375,7 +403,7 @@ export const flushCache = async (workingDir: string): Promise<void> => {
         }
         await afs.rm(Path.join(workingDir, "README.md"), { force: true });
         // What an address served and what a tag pointed at: after a flush they are asked again.
-        await afs.rm(Path.join(workingDir, MOVING_FILE), { force: true });
+        await afs.rm(Path.join(workingDir, MOVING_DIR), { recursive: true, force: true });
     } catch (error) {
         throw new FcmError("CACHE_FAILED", `Cannot remove the cache in ${workingDir}`, { cause: error });
     }

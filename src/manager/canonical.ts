@@ -29,14 +29,13 @@ import { cacheOf, ownKeys } from "../kept.js";
 import { installLocalFolder } from "../local.js";
 import { createMemoryManager, MEMORY_PACKAGE, memoryResourceList } from "../memory.js";
 import {
-    addressKey,
+    archiveOfAddress,
     bytesOfAddress,
-    type Moving,
     namedAddress,
-    noteMoving,
-    readMoving,
-    tagKey,
+    noteAddress,
+    noteTag,
     versionOfTag,
+    versionOfTagNoted,
 } from "../moving.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
@@ -362,9 +361,9 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // is another package set, built in a folder of its own. One replaced and not added again
     // changes nothing: the copy kept is what is installed.
     const archives = new Map<string, { hash: string; kept: string }>();
-    // The packages named by a tag of the registry (`name`, `name@latest`), as they are named:
-    // the version the tag pointed at when it was asked. Part of the cache key, and what is
-    // installed.
+    // The tags of the registry the packages are named by, each as `name@tag` (`name` alone is
+    // `name@latest`: one tag, however it is written): the version the tag pointed at when it
+    // was asked. Part of the cache key, and what is installed.
     const tags = new Map<string, string>();
     // What was asked of the network and is not written down yet (settleMoving, noteWhatMoved).
     const unwritten = new Set<string>();
@@ -393,7 +392,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             packageIndex: packageIndexModeOf(config),
             skipLocalDependencyInstall: config.skipLocalDependencyInstall === true,
         });
-        const tagParts = Array.from(tags, ([spec, version]) => JSON.stringify({ type: "tag", spec, version }));
+        const tagParts = Array.from(tags, ([tag, version]) => JSON.stringify({ type: "tag", tag, version }));
         return [...packageSpecs, ...localParts, ...archiveParts, ...tagParts, settings];
     };
     const localPackageTargetPath = (packageName: PackageName, npmPackagePath: string): string => {
@@ -560,9 +559,16 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // path is the same whatever the working directory is called (a space in it, say).
     const fromInstallFolder = (npmPackagePath: string, kept: string): string =>
         Path.relative(npmPackagePath, kept).split(Path.sep).join("/");
+    // The tag a package is named by, and how the manager names that tag. A path and an address
+    // are not names of the registry.
+    const tagIn = (spec: string): { name: string; tag: string; named: string } | undefined => {
+        const tag = isPathSpec(spec) || isAddressSpec(spec) ? undefined : tagOf(spec);
+        return tag && { ...tag, named: `${tag.name}@${tag.tag}` };
+    };
     const sourceOf = async (spec: string, npmPackagePath: string): Promise<string> => {
-        const version = tags.get(spec);
-        if (version !== undefined) return `${parsePackageRef(spec).name}@${version}`;
+        const tag = tagIn(spec);
+        const version = tag && tags.get(tag.named);
+        if (tag && version !== undefined) return `${tag.name}@${version}`;
         const archive = archives.get(spec);
         if (!archive) return spec;
         const kept = await readOrMissing(archive.kept);
@@ -623,16 +629,20 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // a folder is made for the list.
     const settleMoving = async (again?: ReadonlySet<string>): Promise<void> => {
         // dropCache: nothing kept on disk is loaded.
-        let written: Moving | undefined;
-        const writtenDown = async (): Promise<Moving> => {
-            written ??= config.dropCache === true ? { addresses: bare(), tags: bare() } : await readMoving(workingDir);
-            return written;
-        };
+        const noted = <T>(read: () => Promise<T | undefined>): Promise<T | undefined> =>
+            config.dropCache === true ? Promise.resolve(undefined) : read();
         const named = new Set([...packageSpecs, ...dependenciesInstalled()]);
+        const tagsNamed = new Map<string, { name: string; tag: string; anew: boolean }>();
+        for (const spec of named) {
+            const tag = tagIn(spec);
+            if (!tag) continue;
+            const anew = again?.has(spec) === true || tagsNamed.get(tag.named)?.anew === true;
+            tagsNamed.set(tag.named, { name: tag.name, tag: tag.tag, anew });
+        }
         // What is not named any more (a local package added again with other dependencies) is
         // not part of the key: the same list is the same record, whatever was named before.
-        for (const spec of tags.keys()) {
-            if (!named.has(spec)) tags.delete(spec);
+        for (const tag of tags.keys()) {
+            if (!tagsNamed.has(tag)) tags.delete(tag);
         }
         for (const spec of Array.from(archives.keys()).filter(isAddressSpec)) {
             if (named.has(spec)) continue;
@@ -640,53 +650,47 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             pathPackageMeta.delete(spec);
         }
         for (const spec of named) {
-            // A path is an archive or a folder: adoptListedArchives, the installer.
-            if (isPathSpec(spec)) continue;
+            if (!isAddressSpec(spec)) continue;
             const anew = again?.has(spec) === true;
-            if (isAddressSpec(spec)) {
-                if (archives.has(spec) && !anew) continue;
-                const before = anew ? undefined : (await writtenDown()).addresses[addressKey(spec)];
-                if (before !== undefined) {
-                    const kept = Path.resolve(workingDir, ARCHIVES_DIR, `${before}.tgz`);
-                    const bytes = await readOrMissing(kept);
-                    // Only while the copy is there and is those bytes; else the address is asked.
-                    if (bytes && sha256(bytes) === before) {
-                        pathPackageMeta.set(spec, packageOfBytes(bytes, kept).id);
-                        archives.set(spec, { hash: before, kept });
-                        continue;
-                    }
+            if (archives.has(spec) && !anew) continue;
+            const before = anew ? undefined : await noted(() => archiveOfAddress(workingDir, spec));
+            if (before !== undefined) {
+                const kept = Path.resolve(workingDir, ARCHIVES_DIR, `${before}.tgz`);
+                const bytes = await readOrMissing(kept);
+                // Only while the copy is there and is those bytes; else the address is asked.
+                if (bytes && sha256(bytes) === before) {
+                    pathPackageMeta.set(spec, packageOfBytes(bytes, kept).id);
+                    archives.set(spec, { hash: before, kept });
+                    continue;
                 }
-                const bytes = await bytesOfAddress(spec);
-                const { id, hash } = packageOfBytes(bytes, namedAddress(spec));
-                pathPackageMeta.set(spec, id);
-                archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
-                unwritten.add(spec);
-                continue;
             }
-            const tag = tagOf(spec);
-            if (!tag || (tags.has(spec) && !anew)) continue;
-            const before = anew ? undefined : (await writtenDown()).tags[tagKey(registry, tag.name, tag.tag)];
-            if (before === undefined) unwritten.add(spec);
-            tags.set(spec, before ?? (await versionOfTag(registry, tag.name, tag.tag)));
+            const bytes = await bytesOfAddress(spec);
+            const { id, hash } = packageOfBytes(bytes, namedAddress(spec));
+            pathPackageMeta.set(spec, id);
+            archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
+            unwritten.add(spec);
+        }
+        // A tag is one, however many times and however it is named (`name`, `name@latest`):
+        // named again in one place, it is another version in every place.
+        for (const [tagNamed, { name, tag, anew }] of tagsNamed) {
+            if (tags.has(tagNamed) && !anew) continue;
+            const before = anew ? undefined : await noted(() => versionOfTagNoted(workingDir, registry, name, tag));
+            if (before === undefined) unwritten.add(tagNamed);
+            tags.set(tagNamed, before ?? (await versionOfTag(registry, name, tag)));
         }
     };
     // Only what this change asked, and only after the index over it is in place: a build that
     // failed writes nothing down, and what another manager over this directory asked since is
-    // not written over by what this one has had all along.
+    // not written over by what this one has had all along. An answer is a file of its own.
     const noteWhatMoved = async (): Promise<void> => {
-        if (unwritten.size === 0) return;
-        await noteMoving(workingDir, (moving) => {
-            for (const spec of unwritten) {
-                const archive = archives.get(spec);
-                const version = tags.get(spec);
-                if (archive) moving.addresses[addressKey(spec)] = archive.hash;
-                if (version !== undefined) {
-                    const { name, version: tag } = parsePackageRef(spec);
-                    moving.tags[tagKey(registry, name, tag)] = version;
-                }
-            }
-        });
-        unwritten.clear();
+        for (const asked of unwritten) {
+            const archive = archives.get(asked);
+            const version = tags.get(asked);
+            if (archive) await noteAddress(workingDir, asked, archive.hash);
+            const tag = version === undefined ? undefined : tagIn(asked);
+            if (tag && version !== undefined) await noteTag(workingDir, registry, tag.name, tag.tag, version);
+            unwritten.delete(asked);
+        }
     };
     const packageRefToPackageMeta = async () => {
         ensureInitialized();

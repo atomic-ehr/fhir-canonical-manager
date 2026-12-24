@@ -142,17 +142,36 @@ bytes on different days. So the manager settles it before the key is computed:
 |---|---|---|---|
 | `https://host/pkg.tgz` | downloaded by the manager (`fetch`) | the digest of the bytes | the copy in `archives/<sha256>.tgz` |
 | `name`, `name@latest`, `name@<tag>` | `GET <registry>/<name>`, `dist-tags` | the version the tag pointed at | `name@<version>` |
-| `name@1.2.3` | not asked | the name as written | `name@1.2.3` |
+| `name@1.2.3`, `name@v1.2.3` | not asked | the name as written | as written |
 
-The answers are written down in `<workingDir>/moving.json` — an address under the digest of the address
-(an address may hold a token), a tag under registry, name and tag — only after the build they belong to
-took its place. A manager made later over the same directory reads them and builds the same list without
-the network; a file that is there and is not what the manager writes is `CACHE_FAILED`.
+A tag is one however it is written: `name` and `name@latest` are the same tag, so a list that has both
+gets one version, and naming either again (`addPackages`) moves both.
+
+Each answer is written down in a file of its own under `<workingDir>/moving/` — `address-<digest>.json`
+(the digest of the address: an address may hold a token) and `tag-<digest>.json` (of registry, name and
+tag) — only after the build it belongs to took its place. A manager made later over the same directory
+reads them and builds the same list without the network. Because an answer is a file, managers over one
+directory that ask different names at the same time lose nothing; two that ask the *same* name at the
+same time each write what they got, and the last one stands. A file that is there and is not what the
+manager writes is `CACHE_FAILED`.
 
 They are asked again when the package is named again — `addPackages(sameSpec)`, `addLocalPackage` for
-its `dependencies`, `fcm init <package>` — and after `flushCache()`, which removes the file. `dropCache`
-reads nothing written down. A user and password in an address are sent as a `Basic` header and are in
-no message; a tag the registry does not have is `INSTALL_FAILED`.
+its `dependencies`, `fcm init <package>` — and after `flushCache()`, which removes the folder.
+`dropCache` reads nothing written down. A tag the registry does not have is `INSTALL_FAILED`.
+
+### Who asks is not named
+
+A user name, a password, a query or a fragment of an address — of a package or of `Config.registry` — is
+sent where it has to be (the user and password of an address the manager downloads go as a `Basic`
+header) and is written nowhere else: not into the cache key, a record or `moving/`, and not into an error.
+An error names an address by where it points; when a package manager fails, the `cause` of
+`INSTALL_FAILED` is what it said with every address rewritten that way, not its own error object (which
+holds the command line). A registry or an address that is not a url is an error without a `cause`, for
+the same reason. `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG` otherwise).
+
+One place keeps them, because you asked: `fcm init <address>` and `fcm init --registry <url>` write the
+address into `package.json` as given, since the next `fcm` command has to ask the same place. When that
+address holds a user, a password or a query, the command prints a warning that names the field.
 
 ## What stays on disk, and `prune()`
 

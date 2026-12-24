@@ -1,4 +1,5 @@
 import * as Path from "node:path";
+import { textWithoutCredentials } from "../cache.js";
 import { FcmError } from "../errors.js";
 import type { PackageId } from "../types/index.js";
 
@@ -18,8 +19,8 @@ export const normalizePackageSpec = (spec: string): string => {
 const PACKAGE_NAME = /^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
 export const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
 
-/** A package named by where its archive is served. */
-export const isAddressSpec = (spec: string): boolean => spec.startsWith("http://") || spec.startsWith("https://");
+/** A package named by where its archive is served. The scheme of a url is written in any case. */
+export const isAddressSpec = (spec: string): boolean => /^https?:\/\//i.test(spec);
 
 /**
  * What the package manager is given to install: an address, a path, or `name` / `name@version`.
@@ -46,7 +47,12 @@ export const isValidPackageRef = (pkg: string): boolean => {
 export const parsePackageRef = (pkgRef: string): PackageId => {
     const trimmed = pkgRef.trim();
     const invalid = (why: string) =>
-        new FcmError("INVALID_PACKAGE_REF", `Invalid package reference ${JSON.stringify(pkgRef)}: ${why}`);
+        // What is not a reference may still hold an address ( https://user:token@…, with a
+        // space before it): it is named without who asks.
+        new FcmError(
+            "INVALID_PACKAGE_REF",
+            `Invalid package reference ${JSON.stringify(textWithoutCredentials(pkgRef))}: ${why}`,
+        );
     if (!trimmed) throw invalid("it is empty");
     if (trimmed.includes("#")) throw invalid("a package is named name@version, not name#version");
     const at = trimmed.lastIndexOf("@");
@@ -63,10 +69,11 @@ export const parsePackageRef = (pkgRef: string): PackageId => {
 
 /**
  * The tag a package of the registry is named by, when it is named by one: a version begins
- * with a digit, anything else after the `@` — and no `@` at all, the `latest` — is a tag, a
- * name the registry moves from one version to the next.
+ * with a digit, or with a `v` and a digit (`v1.0.0` is the version 1.0.0 to bun and to npm,
+ * and neither takes it as a tag); anything else after the `@` — and no `@` at all, the
+ * `latest` — is a tag, a name the registry moves from one version to the next.
  */
 export const tagOf = (spec: string): { name: string; tag: string } | undefined => {
     const { name, version } = parsePackageRef(spec);
-    return /^[0-9]/.test(version) ? undefined : { name, tag: version };
+    return /^v?[0-9]/.test(version) ? undefined : { name, tag: version };
 };

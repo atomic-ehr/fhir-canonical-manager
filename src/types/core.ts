@@ -175,7 +175,7 @@ export interface Config {
     /**
      * The packages: `name@version`, a path to an archive or a folder, an address (`https://…`),
      * or a tag of the registry (`name`, `name@latest`). An address and a tag are asked once and
-     * written down in the working directory (`moving.json`); they are asked again when the
+     * written down in the working directory (`moving/`); they are asked again when the
      * package is named again (`addPackages`) and after `flushCache()`.
      */
     packages: string[];
