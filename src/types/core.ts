@@ -172,6 +172,12 @@ export type PackageManager = "bun" | "npm";
 export type PackageIndexMode = "use" | "recover" | "regenerate";
 
 export interface Config {
+    /**
+     * The packages: `name@version`, a path to an archive or a folder, an address (`https://…`),
+     * or a tag of the registry (`name`, `name@latest`). An address and a tag are asked once and
+     * written down in the working directory (`moving.json`); they are asked again when the
+     * package is named again (`addPackages`) and after `flushCache()`.
+     */
     packages: string[];
     /**
      * The directory the manager works in, and owns: its cache records (folders named by 64 hex
@@ -271,7 +277,7 @@ export interface LocalPackageConfig {
     version: PackageVersion;
     /** Absolute path to the local package folder */
     path: string;
-    /** Dependencies to install from the registry (`name@version`). A path is refused: add an archive with `addTgzPackage`, a folder with `addLocalPackage`. */
+    /** Dependencies to install from the registry (`name@version`; a tag or an address is asked each time the package is added). A path is refused: add an archive with `addTgzPackage`, a folder with `addLocalPackage`. */
     dependencies?: string[];
 }
 
@@ -298,6 +304,7 @@ export interface CanonicalManager {
     init(): Promise<Record<string, PackageId>>;
     destroy(): Promise<void>;
     packages(): Promise<PackageId[]>;
+    /** Adds packages to the list. One already there is named again: an archive is read, an address downloaded, a tag asked anew — the same answer builds nothing. */
     addPackages(...packageNames: string[]): Promise<Record<string, PackageId>>;
     addTgzPackage(config: TgzPackageConfig): Promise<PackageId>;
     addLocalPackage(config: LocalPackageConfig): Promise<PackageId>;

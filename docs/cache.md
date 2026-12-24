@@ -120,16 +120,39 @@ Every way an answer can change already goes through one build-aside-and-swap ste
 
 - a package whose source changed — add it again: `addLocalPackage`, `addTgzPackage`, and `addPackages`
   with the path of an archive, read the source anew, and a failed build leaves the manager as it was.
-  A package named by its name (`name`, `name@version`, `name@latest`) or by an address is **not** read
-  again by adding it again: the list of packages is the same, so nothing is built (FHIR-114);
+  A package named by an address (`https://…`) or by a tag of the registry (`name`, `name@latest`) is
+  asked again the same way — `addPackages` with that name or address downloads the address and asks the
+  registry for the tag anew; what is the same builds nothing. `name@1.2.3` is a version: a registry does
+  not replace one, and adding it again builds nothing;
 - everything, from the registry — `flushCache()` then `init()`. Asked one after the other without
   waiting in between, they are one change for a reader: a question asked meanwhile waits for both and
   is answered by the new index.
 
 What this does **not** give: if that `init()` fails (no network), the manager is empty until an `init()`
 succeeds — `flushCache()` has already removed the records on disk. Rebuilding from the registry aside
-and swapping only on success needs a folder per build rather than per list of packages; that is tracked
-with content-addressed keys for packages named by an address or `@latest` (FHIR-114).
+and swapping only on success needs a folder per build rather than per list of packages, which the
+manager does not have.
+
+### An address and a tag are asked once
+
+A name that moves — an address, `name`, `name@latest` — would make the cache key a name for different
+bytes on different days. So the manager settles it before the key is computed:
+
+| named by | asked | in the cache key | installed |
+|---|---|---|---|
+| `https://host/pkg.tgz` | downloaded by the manager (`fetch`) | the digest of the bytes | the copy in `archives/<sha256>.tgz` |
+| `name`, `name@latest`, `name@<tag>` | `GET <registry>/<name>`, `dist-tags` | the version the tag pointed at | `name@<version>` |
+| `name@1.2.3` | not asked | the name as written | `name@1.2.3` |
+
+The answers are written down in `<workingDir>/moving.json` — an address under the digest of the address
+(an address may hold a token), a tag under registry, name and tag — only after the build they belong to
+took its place. A manager made later over the same directory reads them and builds the same list without
+the network; a file that is there and is not what the manager writes is `CACHE_FAILED`.
+
+They are asked again when the package is named again — `addPackages(sameSpec)`, `addLocalPackage` for
+its `dependencies`, `fcm init <package>` — and after `flushCache()`, which removes the file. `dropCache`
+reads nothing written down. A user and password in an address are sent as a `Basic` header and are in
+no message; a tag the registry does not have is `INSTALL_FAILED`.
 
 ## What stays on disk, and `prune()`
 

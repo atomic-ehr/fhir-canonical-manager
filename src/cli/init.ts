@@ -48,7 +48,11 @@ export async function initCommand(args: string[]): Promise<void> {
     const manager = CanonicalManager(getConfigFromPackageJson(next));
     let installed: { name: string; version: string }[];
     try {
-        await manager.init();
+        // What the command names is added, so it is asked again: `fcm init name` takes the
+        // latest version there is now, an address what it serves now. The list of the file
+        // alone is built as it was written down.
+        if (positional.length > 0) await manager.addPackages(...positional);
+        else await manager.init();
         installed = await manager.packages();
     } finally {
         await manager.destroy();

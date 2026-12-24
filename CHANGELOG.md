@@ -2,6 +2,23 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
+## Unreleased
+
+- A package named by an address (`https://…`) or by a tag of the registry (`name`, `name@latest`) is in
+  the cache key by what it is, not by how it is named. The manager downloads an address itself, checks
+  that it is a package and keeps it as an archive (`archives/<sha256>.tgz`); a tag is asked of the
+  registry (`dist-tags`) and the version it points at is what the key holds and what is installed. Before,
+  the key held the name: what an address served later, or a new `latest`, was not seen until the cache
+  was flushed — and whether a second machine got the same packages depended on the day.
+- Both answers are written down in `<workingDir>/moving.json` and read by the next manager over the same
+  directory: a warm start asks nothing of the network. They are asked again by `addPackages` with the
+  same name or address, by `addLocalPackage` for its `dependencies`, by `fcm init <package>`, and after
+  `flushCache()`. A new answer is a new package set and a new `revision()`.
+- A tag the registry does not have is `INSTALL_FAILED` before anything is installed. A user and password
+  in an address are sent as a header; no message names them or the query of the address.
+- The installer is never given an address: a registry that the installer reached and the process cannot
+  (`fetch`) no longer installs a package by address.
+
 ## 0.2.0
 
 - `prune()`: removes from the working directory what the manager does not name — the cache folders of

@@ -28,6 +28,16 @@ import { ensureDir, fileExists } from "../fs/index.js";
 import { cacheOf, ownKeys } from "../kept.js";
 import { installLocalFolder } from "../local.js";
 import { createMemoryManager, MEMORY_PACKAGE, memoryResourceList } from "../memory.js";
+import {
+    addressKey,
+    bytesOfAddress,
+    type Moving,
+    namedAddress,
+    noteMoving,
+    readMoving,
+    tagKey,
+    versionOfTag,
+} from "../moving.js";
 import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
 import {
@@ -63,7 +73,7 @@ import type {
     TgzPackageConfig,
 } from "../types/index.js";
 import { applyIndexEntryPatches } from "./index-patch.js";
-import { isPathSpec, normalizePackageSpec, parsePackageRef } from "./package-spec.js";
+import { isAddressSpec, isPathSpec, normalizePackageSpec, parsePackageRef, tagOf } from "./package-spec.js";
 
 /**
  * Resolve the effective `packageIndex` mode, translating the deprecated
@@ -191,17 +201,21 @@ const packageOfTgz = async (archivePath: string): Promise<{ id: PackageId; hash:
         if (isMissingFile(error)) throw new FcmError("INSTALL_FAILED", `TGZ archive not found: ${archivePath}`);
         throw new FcmError("INSTALL_FAILED", `TGZ archive cannot be read: ${archivePath}`, { cause: error });
     }
+    return { ...packageOfBytes(bytes, archivePath), bytes };
+};
+
+// `from` is how the error names the archive: its path, or its address without who asks.
+const packageOfBytes = (bytes: Uint8Array, from: string): { id: PackageId; hash: string } => {
     const pkg = packageJsonOfTgz(bytes);
     if (!pkg || typeof pkg.name !== "string" || typeof pkg.version !== "string") {
         throw new FcmError(
             "INSTALL_FAILED",
-            `Not a package archive (no package/package.json with a name and a version): ${archivePath}`,
+            `Not a package archive (no package/package.json with a name and a version): ${from}`,
         );
     }
     return {
         id: { name: pkg.name, version: pkg.version },
         hash: createHash("sha256").update(bytes).digest("hex"),
-        bytes,
     };
 };
 
@@ -342,11 +356,18 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const choiceSettings = checkedChoice(config.choice);
     const localPackages = new Map<string, LocalPackageEntry>();
     const pathPackageMeta = new Map<string, PackageId>();
-    // The archives added (addTgzPackage, resolveMissing), by path: the hash of their bytes and
-    // where those bytes are kept. The hash is part of the cache key — an archive replaced under
-    // the same path and added again is another package set, built in a folder of its own. One
-    // replaced and not added again changes nothing: the copy kept is what is installed.
+    // The archives added (addTgzPackage, resolveMissing), by path — and the packages named by an
+    // address, by that address: the hash of their bytes and where those bytes are kept. The
+    // hash is part of the cache key — an archive replaced under the same path and added again
+    // is another package set, built in a folder of its own. One replaced and not added again
+    // changes nothing: the copy kept is what is installed.
     const archives = new Map<string, { hash: string; kept: string }>();
+    // The packages named by a tag of the registry (`name`, `name@latest`), as they are named:
+    // the version the tag pointed at when it was asked. Part of the cache key, and what is
+    // installed.
+    const tags = new Map<string, string>();
+    // What was asked of the network and is not written down yet (settleMoving, noteWhatMoved).
+    const unwritten = new Set<string>();
     const packageManager = config.packageManager ?? detectPackageManager();
     if (!packageManager) {
         throw new FcmError(
@@ -372,7 +393,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             packageIndex: packageIndexModeOf(config),
             skipLocalDependencyInstall: config.skipLocalDependencyInstall === true,
         });
-        return [...packageSpecs, ...localParts, ...archiveParts, settings];
+        const tagParts = Array.from(tags, ([spec, version]) => JSON.stringify({ type: "tag", spec, version }));
+        return [...packageSpecs, ...localParts, ...archiveParts, ...tagParts, settings];
     };
     const localPackageTargetPath = (packageName: PackageName, npmPackagePath: string): string => {
         const segments = packageName.startsWith("@") ? packageName.split("/") : [packageName];
@@ -488,7 +510,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             }
             await installLocalFolder({ ...entry.config, path: entry.read.kept }, npmPackagePath);
             if (!skipDependencyInstall && entry.config.dependencies && entry.config.dependencies.length > 0) {
-                await installPackages(entry.config.dependencies, npmPackagePath, packageManager, registry, {
+                const sources = await Promise.all(
+                    entry.config.dependencies.map((dependency) => sourceOf(dependency.trim(), npmPackagePath)),
+                );
+                await installPackages(sources, npmPackagePath, packageManager, registry, {
                     patches: effectivePatches.packageJson,
                     report,
                 });
@@ -516,12 +541,15 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const rebuildWithCurrentConfig = async (): Promise<void> => {
         const built = await build();
         if (built !== IN_PLACE) put(built);
+        await noteWhatMoved();
     };
 
-    // What is installed for each package of the list: for an archive, the copy kept when it
+    // What is installed for a package as it is named: for an archive, the copy kept when it
     // was added — and only while it is those bytes still. A copy that is gone (the working
     // directory was emptied) is taken again from the path while the file there is the same
-    // bytes; other bytes there are another archive, and that one has to be added.
+    // bytes; other bytes there are another archive, and that one has to be added. A package
+    // named by an address is the copy kept of what the address served — the address is not
+    // asked here; one named by a tag is the version the tag pointed at.
     const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
     const readOrMissing = (file: string): Promise<Uint8Array | undefined> =>
         afs.readFile(file).catch((error: unknown) => {
@@ -532,23 +560,30 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // path is the same whatever the working directory is called (a space in it, say).
     const fromInstallFolder = (npmPackagePath: string, kept: string): string =>
         Path.relative(npmPackagePath, kept).split(Path.sep).join("/");
-    const installSources = (npmPackagePath: string): Promise<string[]> =>
-        Promise.all(
-            packageSpecs.map(async (spec) => {
-                const archive = archives.get(spec);
-                if (!archive) return spec;
-                const kept = await readOrMissing(archive.kept);
-                if (kept && sha256(kept) === archive.hash) return fromInstallFolder(npmPackagePath, archive.kept);
-                const live = await readOrMissing(spec);
-                if (live && sha256(live) === archive.hash) {
-                    return fromInstallFolder(npmPackagePath, await keepArchive(workingDir, live, archive.hash));
-                }
-                throw new FcmError(
-                    "INSTALL_FAILED",
-                    `The copy kept of the archive ${spec} is ${kept ? "changed" : "missing"} (${archive.kept}) and the file at the path is not those bytes: add the archive again`,
-                );
-            }),
+    const sourceOf = async (spec: string, npmPackagePath: string): Promise<string> => {
+        const version = tags.get(spec);
+        if (version !== undefined) return `${parsePackageRef(spec).name}@${version}`;
+        const archive = archives.get(spec);
+        if (!archive) return spec;
+        const kept = await readOrMissing(archive.kept);
+        if (kept && sha256(kept) === archive.hash) return fromInstallFolder(npmPackagePath, archive.kept);
+        if (isAddressSpec(spec)) {
+            throw new FcmError(
+                "INSTALL_FAILED",
+                `The copy kept of what ${namedAddress(spec)} served is ${kept ? "changed" : "missing"} (${archive.kept}): add the package again`,
+            );
+        }
+        const live = await readOrMissing(spec);
+        if (live && sha256(live) === archive.hash) {
+            return fromInstallFolder(npmPackagePath, await keepArchive(workingDir, live, archive.hash));
+        }
+        throw new FcmError(
+            "INSTALL_FAILED",
+            `The copy kept of the archive ${spec} is ${kept ? "changed" : "missing"} (${archive.kept}) and the file at the path is not those bytes: add the archive again`,
         );
+    };
+    const installSources = (npmPackagePath: string): Promise<string[]> =>
+        Promise.all(packageSpecs.map((spec) => sourceOf(spec, npmPackagePath)));
 
     // A path to an archive in the list of packages (Config.packages, addPackages) is an archive
     // added: named by its manifest, its bytes kept and part of the cache key. A folder, or a
@@ -572,42 +607,99 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
         }
     };
-    const packageRefToPackageMeta = async () => {
-        ensureInitialized();
-        const { npmRootPackageJsonFile } = cacheRecordPaths(workingDir, packageManager, getCacheKeyPackages());
-        const rootPackageDeps =
-            (
-                JSON.parse(await afs.readFile(npmRootPackageJsonFile, "utf8")) as {
-                    dependencies?: Record<string, string>;
+    // The dependencies of the local packages that are installed, as the installer is given them.
+    const dependenciesInstalled = (): string[] =>
+        config.skipLocalDependencyInstall === true
+            ? []
+            : Array.from(localPackages.values()).flatMap((entry) =>
+                  (entry.config.dependencies ?? []).map((dependency) => dependency.trim()),
+              );
+
+    // A name that moves — an address, a tag of the registry — is asked once: what it was then
+    // is what the cache key names and what is installed, and it is written down in the working
+    // directory when the index over it is in place (noteWhatMoved), so a later manager builds
+    // the same list without asking. One named `again` (addPackages, addLocalPackage) is asked
+    // again. A name of the registry that is not a package reference is an error here, before
+    // a folder is made for the list.
+    const settleMoving = async (again?: ReadonlySet<string>): Promise<void> => {
+        // dropCache: nothing kept on disk is loaded.
+        let written: Moving | undefined;
+        const writtenDown = async (): Promise<Moving> => {
+            written ??= config.dropCache === true ? { addresses: bare(), tags: bare() } : await readMoving(workingDir);
+            return written;
+        };
+        const named = new Set([...packageSpecs, ...dependenciesInstalled()]);
+        // What is not named any more (a local package added again with other dependencies) is
+        // not part of the key: the same list is the same record, whatever was named before.
+        for (const spec of tags.keys()) {
+            if (!named.has(spec)) tags.delete(spec);
+        }
+        for (const spec of Array.from(archives.keys()).filter(isAddressSpec)) {
+            if (named.has(spec)) continue;
+            archives.delete(spec);
+            pathPackageMeta.delete(spec);
+        }
+        for (const spec of named) {
+            // A path is an archive or a folder: adoptListedArchives, the installer.
+            if (isPathSpec(spec)) continue;
+            const anew = again?.has(spec) === true;
+            if (isAddressSpec(spec)) {
+                if (archives.has(spec) && !anew) continue;
+                const before = anew ? undefined : (await writtenDown()).addresses[addressKey(spec)];
+                if (before !== undefined) {
+                    const kept = Path.resolve(workingDir, ARCHIVES_DIR, `${before}.tgz`);
+                    const bytes = await readOrMissing(kept);
+                    // Only while the copy is there and is those bytes; else the address is asked.
+                    if (bytes && sha256(bytes) === before) {
+                        pathPackageMeta.set(spec, packageOfBytes(bytes, kept).id);
+                        archives.set(spec, { hash: before, kept });
+                        continue;
+                    }
                 }
-            ).dependencies ?? {};
-
-        const res: Record<string, PackageId> = {};
-
-        const resolveHttpSpec = (pkgRef: string): PackageId | undefined => {
-            for (const [depName, depVersion] of Object.entries(rootPackageDeps)) {
-                if (depVersion === pkgRef) {
-                    const packageInfo = cache.packages[depName];
-                    if (!packageInfo) throw new FcmError("PACKAGE_NOT_FOUND", `Package not found: ${depName}`);
-                    return { name: packageInfo.id.name, version: packageInfo.id.version };
+                const bytes = await bytesOfAddress(spec);
+                const { id, hash } = packageOfBytes(bytes, namedAddress(spec));
+                pathPackageMeta.set(spec, id);
+                archives.set(spec, { hash, kept: await keepArchive(workingDir, bytes, hash) });
+                unwritten.add(spec);
+                continue;
+            }
+            const tag = tagOf(spec);
+            if (!tag || (tags.has(spec) && !anew)) continue;
+            const before = anew ? undefined : (await writtenDown()).tags[tagKey(registry, tag.name, tag.tag)];
+            if (before === undefined) unwritten.add(spec);
+            tags.set(spec, before ?? (await versionOfTag(registry, tag.name, tag.tag)));
+        }
+    };
+    // Only what this change asked, and only after the index over it is in place: a build that
+    // failed writes nothing down, and what another manager over this directory asked since is
+    // not written over by what this one has had all along.
+    const noteWhatMoved = async (): Promise<void> => {
+        if (unwritten.size === 0) return;
+        await noteMoving(workingDir, (moving) => {
+            for (const spec of unwritten) {
+                const archive = archives.get(spec);
+                const version = tags.get(spec);
+                if (archive) moving.addresses[addressKey(spec)] = archive.hash;
+                if (version !== undefined) {
+                    const { name, version: tag } = parsePackageRef(spec);
+                    moving.tags[tagKey(registry, name, tag)] = version;
                 }
             }
-            return undefined;
-        };
+        });
+        unwritten.clear();
+    };
+    const packageRefToPackageMeta = async () => {
+        ensureInitialized();
+
+        const res: Record<string, PackageId> = {};
 
         const getMetaForRef = (pkgRef: string): PackageId | undefined => {
             if (pathPackageMeta.has(pkgRef)) {
                 return pathPackageMeta.get(pkgRef);
             }
 
-            if (pkgRef.startsWith("http://") || pkgRef.startsWith("https://")) {
-                return resolveHttpSpec(pkgRef);
-            }
-
-            if (isPathSpec(pkgRef)) {
-                const meta = pathPackageMeta.get(pkgRef);
-                if (meta) return meta;
-            }
+            // Not asked (a dependency that is not installed): nothing says what package it is.
+            if (isAddressSpec(pkgRef) || isPathSpec(pkgRef)) return undefined;
 
             const parsed = parsePackageRef(pkgRef);
             const packageInfo = cache.packages[parsed.name];
@@ -669,12 +761,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         }
 
         await adoptListedArchives();
-        // What is left in the list is an address or a package of the registry: one that is
-        // not named as a package is an error here, before a folder is made for the list.
-        for (const spec of packageSpecs) {
-            if (archives.has(spec) || pathPackageMeta.has(spec) || isPathSpec(spec)) continue;
-            if (!spec.startsWith("http://") && !spec.startsWith("https://")) parsePackageRef(spec);
-        }
+        await settleMoving();
         await readLocalPackages();
         await ensureDir(workingDir);
         // dropCache: nothing kept on disk is loaded. Only a manager built from nothing removes
@@ -762,6 +849,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             const built = await build();
             // Not initialized: there is no index in place for a build to be.
             if (built !== IN_PLACE) put(built);
+            await noteWhatMoved();
         }
         return packageRefToPackageMeta();
     };
@@ -791,6 +879,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         specs: string[];
         metas: Map<string, PackageId>;
         archives: Map<string, { hash: string; kept: string }>;
+        tags: Map<string, string>;
         locals: Map<string, LocalPackageEntry>;
         record: ExtendedCache;
         key: string | undefined;
@@ -801,6 +890,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         specs: [...packageSpecs],
         metas: new Map(pathPackageMeta),
         archives: new Map(archives),
+        tags: new Map(tags),
         locals: new Map(Array.from(localPackages, ([path, entry]) => [path, { ...entry }])),
         record: cache,
         key: keyInPlace,
@@ -815,6 +905,10 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         for (const [key, meta] of before.metas) pathPackageMeta.set(key, meta);
         archives.clear();
         for (const [key, archive] of before.archives) archives.set(key, archive);
+        tags.clear();
+        for (const [key, version] of before.tags) tags.set(key, version);
+        // What the change asked goes with it.
+        unwritten.clear();
         localPackages.clear();
         for (const [key, entry] of before.locals) localPackages.set(key, entry);
         if (cache === before.record && initialized === before.ready) return;
@@ -850,8 +944,11 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         for (const pkg of normalized) {
             if (!packageSpecs.includes(pkg)) packageSpecs.push(pkg);
         }
-        // An archive named again is read again, as addTgzPackage reads it.
-        await adoptListedArchives(new Set(normalized));
+        // An archive named again is read again, as addTgzPackage reads it — and an address or
+        // a tag is asked again: what is added is what it is now.
+        const again = new Set(normalized);
+        await adoptListedArchives(again);
+        await settleMoving(again);
 
         if (!initialized) return initNow();
 
@@ -885,7 +982,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     // after every package of the list.
     const nameOfSpec = (spec: string): string | undefined => {
         const known = pathPackageMeta.get(spec)?.name;
-        if (known || isPathSpec(spec) || spec.startsWith("http://") || spec.startsWith("https://")) return known;
+        if (known || isPathSpec(spec) || isAddressSpec(spec)) return known;
         return parsePackageRef(spec).name;
     };
     const listedOrder = (): OrderOf => {
@@ -1347,7 +1444,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         // copied or installed, also when the dependencies are not installed at all.
         for (const dependency of normalizedConfig.dependencies ?? []) {
             const named = dependency.trim();
-            if (!named.startsWith("http://") && !named.startsWith("https://")) parsePackageRef(named);
+            if (!isAddressSpec(named)) parsePackageRef(named);
         }
         // Before the folder is copied: a missing folder is an install failure, not ENOENT.
         if (!(await fileExists(normalizedConfig.path))) {
@@ -1362,6 +1459,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             name: normalizedConfig.name,
             version: normalizedConfig.version,
         });
+        // Its dependencies are named again with it: an address or a tag among them is asked.
+        await settleMoving(new Set((normalizedConfig.dependencies ?? []).map((dependency) => dependency.trim())));
 
         await rebuildWithCurrentConfig();
 
@@ -1377,6 +1476,13 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             // in destroy — an install of resolveMissing rebuilds, and would forget in the middle.
             // maxInstalls is the limit of the manager and is not given back.
             missingKeys.clear();
+            // What an address served and what a tag pointed at is forgotten with the records
+            // (the file that holds it is removed with them): the next build asks again.
+            for (const spec of Array.from(archives.keys()).filter(isAddressSpec)) {
+                archives.delete(spec);
+                pathPackageMeta.delete(spec);
+            }
+            tags.clear();
             if (initialized) destroyNow();
         });
 

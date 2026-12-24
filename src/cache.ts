@@ -18,6 +18,26 @@ export const computeCacheKey = (packageManager: PackageManager, packages: string
     return hash as CacheKey;
 };
 
+/** An address as it may be written into a key, a file or a message: where it points, without
+ *  who asks. A token may ride in the query (?token=…) or the fragment as well as in the user
+ *  name and the password: none of them names the place. */
+export const addressWithoutCredentials = (address: URL): string => {
+    const url = new URL(address);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.href;
+};
+
+export const registryUrl = (registry: string): URL => {
+    try {
+        return new URL(registry);
+    } catch (error) {
+        throw new FcmError("INVALID_CONFIG", "Config.registry is not a url", { cause: error });
+    }
+};
+
 /**
  * The settings a record depends on, as one more part of its key. The registry is named by
  * where the packages come from, without who asks: a user name, a password, a query or a
@@ -28,21 +48,9 @@ export const settingsKeyPart = (settings: {
     packageIndex: PackageIndexMode;
     skipLocalDependencyInstall: boolean;
 }): string => {
-    let url: URL;
-    try {
-        url = new URL(settings.registry);
-    } catch (error) {
-        throw new FcmError("INVALID_CONFIG", "Config.registry is not a url", { cause: error });
-    }
-    url.username = "";
-    url.password = "";
-    // A token may ride in the query (?token=…) or the fragment as well: neither names where
-    // the packages come from.
-    url.search = "";
-    url.hash = "";
     return JSON.stringify({
         type: "settings",
-        registry: url.href,
+        registry: addressWithoutCredentials(registryUrl(settings.registry)),
         packageIndex: settings.packageIndex,
         skipLocalDependencyInstall: settings.skipLocalDependencyInstall,
     });
@@ -183,6 +191,8 @@ export const saveCacheRecordToDisk = async (
 export const ARCHIVES_DIR = "archives";
 export const LOCALS_DIR = "locals";
 export const FETCHED_DIR = "resolve-missing";
+/** What the moving names of the lists were when they were asked (src/moving.ts). */
+export const MOVING_FILE = "moving.json";
 
 // A cache record is a folder named by its key, as the manager writes it (lower case).
 const RECORD_NAME = /^[a-f0-9]{64}$/;
@@ -364,6 +374,8 @@ export const flushCache = async (workingDir: string): Promise<void> => {
             }
         }
         await afs.rm(Path.join(workingDir, "README.md"), { force: true });
+        // What an address served and what a tag pointed at: after a flush they are asked again.
+        await afs.rm(Path.join(workingDir, MOVING_FILE), { force: true });
     } catch (error) {
         throw new FcmError("CACHE_FAILED", `Cannot remove the cache in ${workingDir}`, { cause: error });
     }

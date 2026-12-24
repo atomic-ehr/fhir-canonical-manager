@@ -45,6 +45,9 @@ fcm init [packages...] [options]
 3. The manager installs and indexes the list — the same way a program gets it (`registry`,
    `packageManager` of the `fcm` section), into `.fcm/` of the current folder. Nothing is added to
    `node_modules` or `dependencies` of the project, and its `README.md` is not written.
+   A package named on the command line is named again: an address (`https://…`) is downloaded and a
+   tag (`name`, `name@latest`) is asked of the registry anew. `fcm init` without packages builds what
+   `.fcm/` wrote down the last time — no network when nothing is missing.
 4. Only then `package.json` is written. Packages that do not install leave it as it was, and the
    error is the error of the install.
 

@@ -914,13 +914,22 @@ What the number stands on:
 - **One change at a time, and readers wait.** `init`, `destroy`, `flushCache`, a package added and a
   package fetched run one after another; a question asked meanwhile waits and is answered from the new
   index — it does not fail with `NOT_INITIALIZED`.
-- **Three things the manager cannot see.** The installed files are read at each `read`, and the copies it
+- **A package named by something that moves is asked once.** An address (`https://…/pkg.tgz`) is
+  downloaded by the manager itself, checked to be a package and kept as an archive
+  (`<workingDir>/archives/<sha256>.tgz`): from there on it is an archive like one added from a file — in
+  the cache key by its bytes, installed from the kept copy. A tag of the registry — `name`, `name@latest`,
+  any version that does not begin with a digit — is asked of the registry (`dist-tags`) before the key is
+  computed: the key holds the version the tag pointed at, and that version is what is installed. Both
+  answers are written down in `<workingDir>/moving.json`, so a later manager over the same directory
+  builds the same list without the network. They are asked again when the package is named again —
+  `addPackages` with the same name or address, `addLocalPackage` for its `dependencies`, `fcm init <package>`
+  — and after `flushCache()`; with `dropCache` nothing written down is read. What is new then is another
+  package set and a new `revision()`; what is the same builds nothing.
+- **Two things the manager cannot see.** The installed files are read at each `read`, and the copies it
   keeps (`<workingDir>/archives`, `<workingDir>/locals`) are taken as unchanged between the check of their
   hash and the install: do not change any of them by hand under a manager that is running or building —
   adding the same package again builds nothing; `flushCache()` and `init()` install them again. A `patches` handler must give the same result for the same input: one
-  that depends on a clock or on outside state changes answers without a new revision. A package named by
-  an address (`https://…`) or by a moving version (`name@latest`) is in the cache key by that name, not by
-  its bytes: what the address serves later is not seen until the cache is flushed.
+  that depends on a clock or on outside state changes answers without a new revision.
 
 A manager in memory never changes (`0`). A resolver made by `createResolver` is `0` unless it is given
 its own `revision`; `createXverResolver` grows on `flushCache`. A chain (`resources`, `resolvers`,
@@ -1203,6 +1212,7 @@ workingDir/
 ├── archives/<sha256>.tgz     # the bytes of every archive that was added
 ├── locals/<sha256>/          # the files of every local folder that was added
 ├── resolve-missing/*.tgz     # the archives `resolveMissing` fetched
+├── moving.json               # what an address served and what a tag pointed at, when asked
 └── README.md                 # the cache folders and their packages, written by the manager
 ```
 

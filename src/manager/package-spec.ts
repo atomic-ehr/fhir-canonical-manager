@@ -16,7 +16,10 @@ export const normalizePackageSpec = (spec: string): string => {
 // A scope may have dots (@my.org/pkg), a version build metadata (1.0.0+build.5). A range (^1,
 // ~1.2) is not a version: a list of packages names what is installed, not what would do.
 const PACKAGE_NAME = /^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
-const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
+export const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
+
+/** A package named by where its archive is served. */
+export const isAddressSpec = (spec: string): boolean => spec.startsWith("http://") || spec.startsWith("https://");
 
 /**
  * What the package manager is given to install: an address, a path, or `name` / `name@version`.
@@ -24,7 +27,7 @@ const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
  * a local package, what is installed.
  */
 export const isValidPackageRef = (pkg: string): boolean => {
-    if (pkg.startsWith("http://") || pkg.startsWith("https://")) {
+    if (isAddressSpec(pkg)) {
         return true;
     }
     if (pkg.startsWith("/") || pkg.startsWith("./") || pkg.startsWith("../")) {
@@ -56,4 +59,14 @@ export const parsePackageRef = (pkgRef: string): PackageId => {
         throw invalid("the version is not a version or a tag — a range (^1, ~1.2) is not taken");
     }
     return { name, version };
+};
+
+/**
+ * The tag a package of the registry is named by, when it is named by one: a version begins
+ * with a digit, anything else after the `@` — and no `@` at all, the `latest` — is a tag, a
+ * name the registry moves from one version to the next.
+ */
+export const tagOf = (spec: string): { name: string; tag: string } | undefined => {
+    const { name, version } = parsePackageRef(spec);
+    return /^[0-9]/.test(version) ? undefined : { name, tag: version };
 };
