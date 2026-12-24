@@ -51,7 +51,7 @@ Three rules the rest follows from:
 | `registry: ""` to mean the default | leave the field out; a named, empty registry is `INVALID_CONFIG` | 0.1.0 |
 | a manager written by hand (`{ resolveEntry, read, … }`) | add `revision(): number`, or build it with `createResolver({ resolveEntry, read, revision })` | 0.0.38 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
-| removed the cache folder by hand to read packages again | `await fcm.flushCache(); await fcm.init();` — or add the package again | 0.0.38 |
+| removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
 | changed an object the manager answered (`entry.package.version = …`) | answers are copies; change your own | 0.0.38 |
 | `fcm init` to get packages into `node_modules` of the project | it installs into `.fcm/`; install what your program imports yourself | 0.1.0 |
 | `workingDir` = the project root | a folder of its own (`.fcm`): the manager writes a `README.md` and cache folders there | 0.1.0 |
@@ -146,8 +146,9 @@ fhirschema does exactly this with its schemas. An entry kept across a change may
 
 There are none. What the manager can compute again (lists of search parameters, what
 `createXverResolver` reads and builds) is in the cache given as `Config.cache` /
-`XverResolverConfig.cache`, or in one of its own. To forget it: `cache.clear()`, or the manager's own
-`flushCache()`. Clearing the cache changes no answer and no `revision()`.
+`XverResolverConfig.cache`, or in one of its own. To forget only that: `cache.clear()` — it changes no
+answer and no `revision()`. The manager's `flushCache()` is another thing: it also drops the index and
+the records on disk, moves `revision()`, and the manager has to be `init()`-ed again.
 
 ## Under one context
 
@@ -177,8 +178,11 @@ see its `docs/migrating-to-ctx.md`).
 
 ## What is not there
 
-- **No `reload()`.** Adding a package again reads its source again; `flushCache()` then `init()` is
-  one change for a reader ([cache.md](./cache.md), "Reading the packages again").
+- **No `reload()`.** Adding a local folder or an archive again reads its source again; a package
+  named by its name or by an address is not read again that way. `flushCache()` and `init()` asked
+  one after the other without waiting in between are one change for a reader; if that `init()`
+  fails, the manager is empty until one succeeds ([cache.md](./cache.md), "Reading the packages
+  again").
 - **The manager does not validate what it loads.**
 - **A package named by an address or as `name@latest`** is keyed by its name, not by its content:
   a new release under the same name is read after `flushCache()`.
