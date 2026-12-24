@@ -46,9 +46,46 @@ export const textWithoutCredentials = (text: string): string =>
         }
     });
 
+/**
+ * A package reference that is not one, as an error names it. It may be an address with a user
+ * and a token that only failed to be a reference (a space before it, another scheme), or a
+ * text with one somewhere in it — so it is shown as it was given only when nothing in it can
+ * name who asks (no `:` — no scheme, no `user:password`), shown without who asks when the
+ * whole of it is one address, and not shown otherwise: a text is never cut into the part
+ * that is safe and the part that is not.
+ */
+export const namedReference = (reference: string): string => {
+    if (!reference.includes(":")) return JSON.stringify(reference);
+    const trimmed = reference.trim();
+    // `scheme://…` only: `someone:secret@host` reads as a url too, of the scheme `someone:`,
+    // and none of it is a user or a password to a URL.
+    if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(trimmed)) {
+        try {
+            return JSON.stringify(addressWithoutCredentials(new URL(trimmed)));
+        } catch {
+            // Not an address either.
+        }
+    }
+    return "(not shown: it may hold a user name and a password)";
+};
+
+/** What failed below — a fetch, the reading of an answer — as the cause of an error: what it
+ *  said, with every address written without who asks. Not the error itself: the error of a
+ *  fetch that did not connect holds the address it asked (`path`), the query with it. */
+export const saidWithoutCredentials = (error: unknown): Error =>
+    new Error(textWithoutCredentials(error instanceof Error ? error.message : String(error)));
+
 /** True when an address holds who asks, or may: a user name, a password, a query, a fragment. */
 export const addressNamesWhoAsks = (address: URL): boolean =>
     address.username !== "" || address.password !== "" || address.search !== "" || address.hash !== "";
+
+/** The registry with a path that ends with `/` — the names of the packages are added to it.
+ *  The slash goes to the end of the path, before a query or a fragment (`…/pkgs?token=…`). */
+export const registryWithSlash = (registry: string): string => {
+    const after = registry.search(/[?#]/);
+    const path = after < 0 ? registry : registry.slice(0, after);
+    return path.endsWith("/") ? registry : `${path}/${registry.slice(path.length)}`;
+};
 
 export const registryUrl = (registry: string): URL => {
     let url: URL | undefined;

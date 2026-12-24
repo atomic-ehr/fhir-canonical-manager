@@ -4,7 +4,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { CanonicalManager } from "../../../src";
+import { registryWithSlash, saidWithoutCredentials } from "../../../src/cache";
 import { initCommand } from "../../../src/cli/init";
+import { installPackages } from "../../../src/package";
 import type { Config } from "../../../src/types";
 import { catchConsole, changeWorkDir, tarOf } from "../../utils";
 
@@ -48,6 +50,7 @@ describe("a package named by an address or by a tag", () => {
     const files: Record<string, Uint8Array | undefined> = {};
     let asked: Asked[] = [];
     let down = false;
+    let notJson = false;
     let server: ReturnType<typeof Bun.serve>;
     let base = "";
     let registry = "";
@@ -64,6 +67,7 @@ describe("a package named by an address or by a tag", () => {
                 const tarball = url.pathname.match(/^\/tarballs\/(.+)-([^-]+)\.tgz$/);
                 if (tarball) return new Response(packageTgz(tarball[1] as string, tarball[2] as string));
                 const registryOf = url.pathname.match(/^\/(pkgs|elsewhere)\/(.+)$/);
+                if (registryOf && notJson) return new Response("<html>not json</html>");
                 if (registryOf) {
                     const name = decodeURIComponent(registryOf[2] as string);
                     const pkg = (registryOf[1] === "pkgs" ? packages : elsewhere)[name];
@@ -654,11 +658,140 @@ describe("a package named by an address or by a tag", () => {
                 expect(error.message).toContain(`://localhost:${server.port}/files/x.tgz`);
                 expect(secretIn(error)).toBe(false);
             }
-            // An address in it that cannot be read is left out whole.
-            const unread = await failure(() => manager(dir(), [" https://someone:s3cret@[nowhere/x.tgz"]).init());
-            expect(unread).toMatchObject({ code: "INVALID_PACKAGE_REF" });
-            expect(unread.message).toContain("(an address)");
-            expect(secretIn(unread)).toBe(false);
+            // A text that is not one address whole is not shown at all: a password with a
+            // space in it would be cut in two, and the second half shown.
+            for (const spec of [
+                ` http://someone:pa s3cret@localhost:${server.port}/files/x.tgz`,
+                " https://someone:s3cret@[nowhere/x.tgz",
+                "someone:s3cret@nowhere and more",
+                "someone:s3cret@nowhere",
+            ]) {
+                const error = await failure(() => manager(dir(), [spec]).init());
+                expect(error).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+                expect(error.message).toContain("(not shown: it may hold a user name and a password)");
+                expect(secretIn(error)).toBe(false);
+            }
+            // A reference with nothing of the kind in it is shown as it was given.
+            const plain = await failure(() => manager(dir(), ["not a package#1.0.0"]).init());
+            expect(plain.message).toContain('"not a package#1.0.0"');
+        });
+
+        test("an address that does not answer: neither the error nor its cause holds the query, the user or the password", async () => {
+            // A port nothing listens on: the error of the fetch holds the address it asked.
+            const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
+            const port = closed.port;
+            await closed.stop(true);
+            packages["tag.closed"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
+            for (const m of [
+                manager(dir(), [`http://someone:s3cret@localhost:${port}/files/x.tgz?token=s3cret`]),
+                manager(dir(), ["tag.closed"], {
+                    registry: `http://someone:s3cret@localhost:${port}/pkgs/?token=s3cret`,
+                }),
+            ]) {
+                const error = (await failure(() => m.init())) as { code?: string; message: string; cause?: unknown };
+                expect(error).toMatchObject({ code: "INSTALL_FAILED" });
+                expect(error.message).toContain(`http://localhost:${port}/`);
+                // What the fetch said is still there to read.
+                expect(error.cause).toBeInstanceOf(Error);
+                expect((error.cause as Error).message).not.toBe("");
+                expect((error.cause as Error).constructor).toBe(Error);
+                expect(Object.keys(error.cause as object)).toEqual([]);
+                expect(secretIn(error)).toBe(false);
+            }
+        });
+
+        test("what a failure said is kept with every address in it written without who asks", async () => {
+            // A fetch of Node says only "fetch failed"; another one may name what it asked.
+            const said = saidWithoutCredentials(
+                Object.assign(new Error("connect to http://someone:s3cret@r.test/a?token=s3cret refused"), {
+                    path: "http://r.test/a?token=s3cret",
+                }),
+            );
+            expect(said.message).toBe("connect to http://r.test/a refused");
+            expect(Object.keys(said)).toEqual([]);
+            expect(saidWithoutCredentials("http://r.test/a?token=s3cret").message).toBe("http://r.test/a");
+        });
+
+        test("a dependency an installed package names by what is not a reference: the installer does not show it", async () => {
+            const error = await failure(() =>
+                installPackages(["dep@http://someone:pa s3cret@r.test/x.tgz"], dir(), "bun", registry),
+            );
+            expect(error).toMatchObject({ code: "INVALID_PACKAGE_REF" });
+            expect(error.message).toContain("(not shown: it may hold a user name and a password)");
+            expect(secretIn(error)).toBe(false);
+        });
+
+        test("an answer that cannot be read: the cause is what the failure said, not its error", async () => {
+            packages["tag.nojson"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
+            notJson = true;
+            try {
+                const error = (await failure(() =>
+                    manager(dir(), ["tag.nojson"], { registry: `${registry}?token=s3cret` }).init(),
+                )) as { code?: string; message: string; cause?: unknown };
+                expect(error).toMatchObject({ code: "INSTALL_FAILED" });
+                expect(error.message).toContain("Cannot read the answer of");
+                expect((error.cause as Error).message).not.toBe("");
+                expect((error.cause as Error).constructor).toBe(Error);
+                expect(secretIn(error)).toBe(false);
+            } finally {
+                notJson = false;
+            }
+            // The body of an address that breaks off half way: the headers promise more
+            // than the socket gives.
+            const cut = Bun.listen({
+                hostname: "localhost",
+                port: 0,
+                socket: {
+                    data(socket) {
+                        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n0123456789abcdef");
+                        socket.end();
+                    },
+                },
+            });
+            try {
+                const error = (await failure(() =>
+                    manager(dir(), [`http://localhost:${cut.port}/files/cut.tgz?token=s3cret`]).init(),
+                )) as { code?: string; message: string; cause?: unknown };
+                expect(error).toMatchObject({ code: "INSTALL_FAILED" });
+                expect(error.message).toContain("Cannot read what");
+                expect((error.cause as Error).constructor).toBe(Error);
+                expect(secretIn(error)).toBe(false);
+            } finally {
+                cut.stop(true);
+            }
+        });
+
+        test("a password with a % that encodes nothing is sent as it is written, not an error of its own", async () => {
+            files["/files/percent.tgz"] = packageTgz("addr.percent", "1.0.0");
+            asked = [];
+            const m = await initialized(
+                manager(dir(), [`http://some%20one:abc%X%41%42@localhost:${server.port}/files/percent.tgz`]),
+            );
+            expect(await versionOf(m, "addr.percent")).toBe("1.0.0");
+            expect(askedFor("/files/percent.tgz").map((request) => request.authorization)).toEqual([
+                `Basic ${Buffer.from("some one:abc%XAB").toString("base64")}`,
+            ]);
+            await m.destroy();
+        });
+
+        test("a registry with a query: the slash and the name go to the path, the query stays whole", async () => {
+            packages["tag.query"] = { tags: { latest: "1.0.0" }, versions: ["1.0.0"] };
+            for (const given of [`${base}/pkgs?token=s3cret`, `${base}/pkgs/?token=s3cret`]) {
+                asked = [];
+                const m = await initialized(manager(dir(), ["tag.query"], { registry: given }));
+                expect(await versionOf(m, "tag.query")).toBe("1.0.0");
+                expect(askedFor("/pkgs/tag.query")[0]?.path).toBe("/pkgs/tag.query?token=s3cret");
+                await m.destroy();
+            }
+            expect(registryWithSlash("http://r.test/pkgs#x")).toBe("http://r.test/pkgs/#x");
+            expect(registryWithSlash("http://r.test/pkgs/#x")).toBe("http://r.test/pkgs/#x");
+            expect(registryWithSlash("http://r.test")).toBe("http://r.test/");
+            // fcm init writes the registry the same way.
+            await changeWorkDir(dir(), async () => {
+                await catchConsole(() => initCommand(["tag.query", "--registry", `${base}/pkgs?token=s3cret#x`]));
+                const written = JSON.parse(await fs.readFile("package.json", "utf8"));
+                expect(written.fcm.registry).toBe(`${base}/pkgs/?token=s3cret#x`);
+            });
         });
 
         test("the scheme of an address is written in any case: HTTP:// is an address, asked as one", async () => {

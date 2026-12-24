@@ -7,7 +7,7 @@ import { type ExecOptions, exec, execSync } from "node:child_process";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { promisify } from "node:util";
-import { addressWithoutCredentials, textWithoutCredentials } from "./cache.js";
+import { addressWithoutCredentials, namedReference, textWithoutCredentials } from "./cache.js";
 import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
 import { isAddressSpec, isValidPackageRef } from "./manager/package-spec.js";
@@ -184,7 +184,7 @@ export const installPackages = async (
         }
 
         if (!isValidPackageRef(pkg)) {
-            throw new FcmError("INVALID_PACKAGE_REF", `Invalid package reference: ${textWithoutCredentials(pkg)}`);
+            throw new FcmError("INVALID_PACKAGE_REF", `Invalid package reference: ${namedReference(pkg)}`);
         }
 
         try {

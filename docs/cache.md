@@ -164,10 +164,17 @@ its `dependencies`, `fcm init <package>` — and after `flushCache()`, which rem
 A user name, a password, a query or a fragment of an address — of a package or of `Config.registry` — is
 sent where it has to be (the user and password of an address the manager downloads go as a `Basic`
 header) and is written nowhere else: not into the cache key, a record or `moving/`, and not into an error.
-An error names an address by where it points; when a package manager fails, the `cause` of
-`INSTALL_FAILED` is what it said with every address rewritten that way, not its own error object (which
-holds the command line). A registry or an address that is not a url is an error without a `cause`, for
-the same reason. `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG` otherwise).
+An error names an address by where it points; when a package manager or a download fails, the `cause`
+of `INSTALL_FAILED` is what it said with every address rewritten that way, not its own error object
+(the error of a package manager holds the command line, the error of a `fetch` that did not connect
+the address it asked). A registry or an address that is not a url is an error without a `cause`, for
+the same reason. `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG` otherwise); the `/` the
+names of the packages are added to goes to the end of its path, so a query (`…/pkgs?token=…`) stays whole.
+
+A package reference that is not one is shown in `INVALID_PACKAGE_REF` as it was given only when nothing
+in it could name who asks (it has no `:`). One that is an address whole is shown by where it points.
+Anything else — a text with an address somewhere in it, a password with a space — is not shown at all:
+the message says so instead of guessing which part is safe.
 
 One place keeps them, because you asked: `fcm init <address>` and `fcm init --registry <url>` write the
 address into `package.json` as given, since the next `fcm` command has to ask the same place. When that

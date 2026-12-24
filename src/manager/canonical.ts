@@ -18,6 +18,7 @@ import {
     LOCALS_DIR,
     loadCacheRecordFromDisk,
     pruneWorkingDir,
+    registryWithSlash,
     saveCacheRecordToDisk,
     settingsKeyPart,
 } from "../cache.js";
@@ -438,7 +439,6 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         return checks.every(Boolean);
     };
 
-    // Ensure registry URL ends with /
     // The default is for a registry that is not named. One named and empty is an error, not
     // the public registry taken without a word.
     let registry = DEFAULT_REGISTRY;
@@ -446,7 +446,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         if (typeof config.registry !== "string" || config.registry.trim() === "") {
             throw new FcmError("INVALID_CONFIG", "Config.registry is empty — name a registry or leave it out");
         }
-        registry = config.registry.endsWith("/") ? config.registry : `${config.registry}/`;
+        registry = registryWithSlash(config.registry);
     }
 
     // The index. Never changed where it stands: a build fills a record of its own and puts it

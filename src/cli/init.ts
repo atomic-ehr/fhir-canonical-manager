@@ -1,11 +1,9 @@
 import * as path from "node:path";
-import { addressNamesWhoAsks } from "../cache.js";
+import { addressNamesWhoAsks, registryWithSlash } from "../cache.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
 import { CanonicalManager } from "../index.js";
 import { isAddressSpec } from "../manager/package-spec.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./index.js";
-
-const withSlash = (registry: string): string => (registry.endsWith("/") ? registry : `${registry}/`);
 
 // An address the command was given goes into package.json as it was given — a file of the
 // project, read by whoever reads the project. One that names who asks is said, by the field
@@ -53,7 +51,7 @@ export async function initCommand(args: string[]): Promise<void> {
     // The list of the file first, in its order, then what is new: the order is the order of
     // the manager (the cache key, a tie between two packages).
     fcm.packages = [...new Set([...listed, ...positional])];
-    if (registry) fcm.registry = withSlash(registry);
+    if (registry) fcm.registry = registryWithSlash(registry);
     else if (fcm.registry === undefined) fcm.registry = DEFAULT_REGISTRY;
     const next = { ...packageJson, fcm };
 

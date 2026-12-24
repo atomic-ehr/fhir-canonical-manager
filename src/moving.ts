@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
-import { addressWithoutCredentials, MOVING_DIR, registryUrl } from "./cache.js";
+import { addressWithoutCredentials, MOVING_DIR, registryUrl, saidWithoutCredentials } from "./cache.js";
 import { FcmError, isMissingFile } from "./errors.js";
 import { PACKAGE_VERSION } from "./manager/package-spec.js";
 
@@ -93,28 +93,38 @@ export const noteTag = (
 ): Promise<void> =>
     writeAnswer(tagFile(workingDir, registry, name, tag), { tag: tagNamed(registry, name, tag), version });
 
+// A user name and a password are written into an address percent-encoded. They are decoded
+// the way a fetch decodes them: a `%` that is not followed by two hex digits is a `%`
+// (decodeURIComponent throws on it).
+const percentDecoded = (text: string): Buffer =>
+    Buffer.from(
+        text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+        "latin1",
+    );
+
 // A user name and a password in an address are sent as a header: the address asked has none
 // (a fetch of Node refuses one that has).
 const requestOf = (address: URL): { href: string; headers: Record<string, string> } => {
     const url = new URL(address);
     const headers: Record<string, string> = {};
     if (url.username || url.password) {
-        const who = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
-        headers.Authorization = `Basic ${Buffer.from(who).toString("base64")}`;
+        const who = Buffer.concat([percentDecoded(url.username), Buffer.from(":"), percentDecoded(url.password)]);
+        headers.Authorization = `Basic ${who.toString("base64")}`;
         url.username = "";
         url.password = "";
     }
     return { href: url.href, headers };
 };
 
-// The failures name the address without who asks: no user, password, query or fragment.
+// The failures name the address without who asks: no user, password, query or fragment —
+// and so does their cause, which is what the failure below said, not its error.
 const asked = async (address: URL, accept: string, what: string): Promise<Response> => {
     const { href, headers } = requestOf(address);
     let response: Response;
     try {
         response = await fetch(href, { headers: { ...headers, Accept: accept } });
     } catch (error) {
-        throw new FcmError("INSTALL_FAILED", `Cannot ask ${what}`, { cause: error });
+        throw new FcmError("INSTALL_FAILED", `Cannot ask ${what}`, { cause: saidWithoutCredentials(error) });
     }
     if (!response.ok) throw new FcmError("INSTALL_FAILED", `Cannot ask ${what}: HTTP ${response.status}`);
     return response;
@@ -141,7 +151,9 @@ export const bytesOfAddress = async (address: string): Promise<Uint8Array> => {
     try {
         return new Uint8Array(await response.arrayBuffer());
     } catch (error) {
-        throw new FcmError("INSTALL_FAILED", `Cannot read what ${what} serves`, { cause: error });
+        throw new FcmError("INSTALL_FAILED", `Cannot read what ${what} serves`, {
+            cause: saidWithoutCredentials(error),
+        });
     }
 };
 
@@ -156,7 +168,9 @@ export const versionOfTag = async (registry: string, name: string, tag: string):
     try {
         body = (await response.json()) as typeof body;
     } catch (error) {
-        throw new FcmError("INSTALL_FAILED", `Cannot read the answer of ${what}`, { cause: error });
+        throw new FcmError("INSTALL_FAILED", `Cannot read the answer of ${what}`, {
+            cause: saidWithoutCredentials(error),
+        });
     }
     const tags = body?.["dist-tags"];
     const version =

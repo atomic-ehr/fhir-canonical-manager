@@ -1,5 +1,5 @@
 import * as Path from "node:path";
-import { textWithoutCredentials } from "../cache.js";
+import { namedReference } from "../cache.js";
 import { FcmError } from "../errors.js";
 import type { PackageId } from "../types/index.js";
 
@@ -48,11 +48,8 @@ export const parsePackageRef = (pkgRef: string): PackageId => {
     const trimmed = pkgRef.trim();
     const invalid = (why: string) =>
         // What is not a reference may still hold an address ( https://user:token@…, with a
-        // space before it): it is named without who asks.
-        new FcmError(
-            "INVALID_PACKAGE_REF",
-            `Invalid package reference ${JSON.stringify(textWithoutCredentials(pkgRef))}: ${why}`,
-        );
+        // space before it): it is named without who asks, or not at all.
+        new FcmError("INVALID_PACKAGE_REF", `Invalid package reference ${namedReference(pkgRef)}: ${why}`);
     if (!trimmed) throw invalid("it is empty");
     if (trimmed.includes("#")) throw invalid("a package is named name@version, not name#version");
     const at = trimmed.lastIndexOf("@");

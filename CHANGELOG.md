@@ -18,12 +18,15 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   `flushCache()`. A new answer is a new package set and a new `revision()`.
 - A tag the registry does not have is `INSTALL_FAILED` before anything is installed. A user and password
   in an address are sent as a header; no message names them or the query of the address.
-- No error holds who asks any more: a reference that is not one and has an address in it is named
-  without user, password and query; when a package manager fails, the `cause` of `INSTALL_FAILED` is what
-  it said with every address rewritten that way (before, it was the error of the child process, command
-  line and registry password included); a registry or an address that is not a url is an error without
-  a `cause`. `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG`). The scheme of an address is
-  taken in any case (`HTTP://…`).
+- No error holds who asks any more: a reference that is not one is shown as given only when nothing in
+  it could name who asks, by where it points when it is an address whole, and not at all otherwise; when
+  a package manager or a download fails, the `cause` of `INSTALL_FAILED` is what it said with every
+  address rewritten that way (before, it was the error of the child process, command line and registry
+  password included); a registry or an address that is not a url is an error without a `cause`.
+  `Config.registry` has to be an `http(s)` url (`INVALID_CONFIG`). The scheme of an address is taken in
+  any case (`HTTP://…`).
+- A registry with a query (`https://host/pkgs?token=…`) keeps it: the `/` goes to the end of the path,
+  not of the whole url (before, the token got a `/` appended).
 - `fcm init` prints a warning when the address it writes into `package.json` (`fcm.registry`, a package
   named by address) holds a user name, a password or a query.
 - The installer is never given an address: a registry that the installer reached and the process cannot
