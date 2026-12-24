@@ -330,6 +330,76 @@ describe("prune()", () => {
     );
 
     test.skipIf(process.platform === "win32")(
+        "a package named through links one after another: every link on the way stays",
+        async () => {
+            const wd = dir();
+            await fs.mkdir(path.join(wd, "locals", "deep"), { recursive: true });
+            await fs.mkdir(path.join(wd, "resolve-missing"), { recursive: true });
+            // source → locals/current → locals/mine, the folder of the package.
+            await fs.cp(await folder("chain-link-a", A), path.join(wd, "locals", "mine"), { recursive: true });
+            await fs.symlink("mine", path.join(wd, "locals", "current"), "dir");
+            const source = path.join(wd, "source");
+            await fs.symlink(path.join(wd, "locals", "current"), source, "dir");
+            // An archive behind a link in a folder above it, and a link again under that:
+            // via/ → locals/deep/, and in it b.tgz → ../real-b.tgz, the file.
+            await fs.copyFile(await archive("chain-link-b.tgz", "prune.b", B), path.join(wd, "locals", "real-b.tgz"));
+            await fs.symlink("../real-b.tgz", path.join(wd, "locals", "deep", "b.tgz"), "file");
+            await fs.symlink(path.join(wd, "locals", "deep"), path.join(wd, "resolve-missing", "via"), "dir");
+            const tgz = path.join(wd, "resolve-missing", "via", "b.tgz");
+            // Links in a circle, and a link to nothing: not of the list, and removed as links.
+            await fs.symlink("loop-b", path.join(wd, "locals", "loop-a"));
+            await fs.symlink("loop-a", path.join(wd, "locals", "loop-b"));
+            await fs.symlink("nowhere", path.join(wd, "locals", "dangling"));
+
+            const m = CanonicalManager({ packages: [], workingDir: wd });
+            await m.init();
+            await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+            await m.addTgzPackage({ archivePath: tgz });
+
+            const removed = await m.prune();
+
+            expect(removed).toContain(path.join(wd, "locals", "loop-a"));
+            expect(removed).toContain(path.join(wd, "locals", "loop-b"));
+            expect(removed).toContain(path.join(wd, "locals", "dangling"));
+            for (const kept of [
+                "locals/current",
+                "locals/mine",
+                "locals/deep",
+                "locals/real-b.tgz",
+                "resolve-missing/via",
+            ]) {
+                expect(removed).not.toContain(path.join(wd, kept));
+            }
+            expect(existsSync(path.join(source, "package.json"))).toBe(true);
+            expect(existsSync(tgz)).toBe(true);
+            await m.destroy();
+            await m.init();
+            expect((await m.resolve(A)).url).toBe(A);
+            expect((await m.resolve(B)).url).toBe(B);
+        },
+    );
+
+    test.skipIf(process.platform === "win32")("a source that is links in a circle does not hang prune()", async () => {
+        const wd = dir();
+        const m = CanonicalManager({ packages: [], workingDir: wd });
+        await m.init();
+        const source = path.join(wd, "locals", "round");
+        await fs.cp(await folder("round-a", A), source, { recursive: true });
+        await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
+        // The source turns into a circle after it was added.
+        await fs.rm(source, { recursive: true, force: true });
+        await fs.symlink("round-2", source);
+        await fs.symlink("round", path.join(wd, "locals", "round-2"));
+
+        const removed = await m.prune();
+
+        // What the list names, and what it goes through, stays; the answers are of the copy.
+        expect(removed).not.toContain(source);
+        expect(removed).not.toContain(path.join(wd, "locals", "round-2"));
+        expect((await m.resolve(A)).url).toBe(A);
+    });
+
+    test.skipIf(process.platform === "win32")(
         "a link in place of a folder of the cache is not followed: nothing is removed through it",
         async () => {
             const wd = dir();

@@ -217,6 +217,38 @@ const reallyAt = async (path: string): Promise<string | undefined> => {
     }
 };
 
+// Every path a path goes through on the way to where it really is: itself, and — for each
+// link in it, the last name or any folder above it — the path that link gives, down to the
+// real one. Read link by link, because each of them has to stay for the path to be read
+// again. It stops at a name that is not there, and at a path it has already been at (links
+// in a circle).
+const waysTo = async (path: string): Promise<string[]> => {
+    const ways = [path];
+    for (let current = path; ; ) {
+        const { root } = Path.parse(current);
+        const names = current.slice(root.length).split(Path.sep).filter(Boolean);
+        let next: string | undefined;
+        let at = root;
+        for (const [i, name] of names.entries()) {
+            at = Path.join(at, name);
+            const itself = await itselfAt(at);
+            if (!itself) return ways;
+            if (!itself.isSymbolicLink()) continue;
+            let target: string;
+            try {
+                target = await afs.readlink(at);
+            } catch (error) {
+                throw new FcmError("CACHE_FAILED", `Cannot read ${at}`, { cause: error });
+            }
+            next = Path.resolve(Path.dirname(at), target, ...names.slice(i + 1));
+            break;
+        }
+        if (!next || ways.includes(next)) return ways;
+        ways.push(next);
+        current = next;
+    }
+};
+
 // The README lists the records that are there: a record whose folder is gone is not listed.
 // Read from the directory and not from what a call removed, so a call that failed half-way is
 // put right by the next one. A record is its line and the package lines the manager wrote
@@ -270,13 +302,13 @@ export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<stri
         if (!(await itselfAt(dir))?.isDirectory()) continue;
         for (const entry of await entriesOf(dir)) found.push(Path.join(dir, entry.name));
     }
-    // A path may be named through a link (a package added by a link to a folder that lies
-    // here; a working directory reached through a link): what is named is also where it
-    // really is, and what is found is also where it really is in the real directory.
-    const names = new Set(live);
+    // A path may be named through links (a package added by a link to a folder that lies
+    // here, or by a link to a link; a working directory reached through a link): what is
+    // named is also every path on the way to where it really is, and what is found is also
+    // where it really is in the real directory.
+    const names = new Set<string>();
     for (const one of live) {
-        const real = await reallyAt(one);
-        if (real) names.add(real);
+        for (const way of await waysTo(one)) names.add(way);
     }
     const realRoot = (await reallyAt(root)) ?? root;
     const namedAs = (path: string): boolean => {
