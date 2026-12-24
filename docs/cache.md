@@ -74,7 +74,10 @@ const { ctx, destroy } = await system()
 
 `provideCanonicals` takes the options of `CanonicalManager` without `cache` (a `cache` given to it is
 `INVALID_CONFIG`); `closeCanonicals` destroys the manager when the system is closed, and what it kept
-in the cache goes with it.
+in the cache goes with it. The step needs `ctx.cache` before it: the compiler says so in TypeScript,
+and a context without a cache is `INVALID_CONFIG` when the system starts — the step never makes a cache
+of its own. Its options are taken when the step is made; what is written into the config object
+afterwards is not read.
 
 ## When the cache is forgotten
 

@@ -6,7 +6,10 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
 
 - `provideCanonicals(config)` and `closeCanonicals`: the manager as a step of `system()` of
   `@atomic-ehr/core` — made over `ctx.cache`, initialized when the step returns, destroyed when the
-  system is closed (`docs/cache.md`, "Sharing one cache"). A `cache` in its config is `INVALID_CONFIG`.
+  system is closed (`docs/cache.md`, "Sharing one cache"). A `cache` in its config is `INVALID_CONFIG`,
+  and so is a context without a cache (the compiler says it in TypeScript; from plain JavaScript the
+  step would otherwise make a cache of its own and share nothing). The options are taken when the step
+  is made: what is written into the config object afterwards is not read.
 - `docs/migrating-to-ctx.md`: what to change in code written against an older version — the id of a
   resource, a miss by its code, which entry answers, `revision()`, one cache, the manager as a step of
   `system()`. Its examples are compiled with the tests (`test/types/migration.types.ts`).

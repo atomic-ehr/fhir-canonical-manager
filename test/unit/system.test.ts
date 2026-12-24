@@ -97,6 +97,51 @@ describe("provideCanonicals: the manager as a step of system()", () => {
         expect(String((thrown as Error).message)).toContain("ctx.cache");
     });
 
+    test("without a cache in the context the step fails: it makes none of its own", async () => {
+        // What the compiler refuses in TypeScript, asked for from plain JavaScript. The working
+        // folder cannot be made: a manager that was built anyway would fail on it instead.
+        const config = { packages: [], workingDir: "/dev/null/not-a-folder" };
+        const none = await caught(
+            (system() as never as { use: (step: unknown) => { start: () => Promise<unknown> } })
+                .use(provideCanonicals(config))
+                .start(),
+        );
+        expect(isFcmError(none) && none.code).toBe("INVALID_CONFIG");
+        expect(String((none as Error).message)).toContain("ctx.cache");
+
+        const notOne = await caught(
+            system()
+                .use(() => ({ cache: { namespace() {} } as never }))
+                .use(provideCanonicals(config))
+                .start(),
+        );
+        expect(isFcmError(notOne) && notOne.code).toBe("INVALID_CONFIG");
+        expect(String((notOne as Error).message)).toContain("not a cache");
+    });
+
+    test("the options are taken when the step is made: what is written into them later is not read", async () => {
+        const config: Record<string, unknown> & { packages: string[]; workingDir: string } = {
+            packages: [],
+            workingDir: dir(),
+            skipLocalDependencyInstall: true,
+            resources: [sd],
+        };
+        const step = provideCanonicals(config);
+        const other = createCache();
+        config.cache = other;
+        config.resources = [];
+
+        const cache = createCache();
+        const { ctx, destroy } = await system()
+            .use(() => ({ cache }))
+            .use(step, closeCanonicals)
+            .start();
+        expect((await ctx.fcm.resolveEntry(A)).url).toBe(A);
+        expect(cache.stats().some((s) => s.name === "fcm.searchParameters")).toBe(true);
+        expect(other.stats()).toEqual([]);
+        await destroy();
+    });
+
     test("a manager that cannot be made or initialized fails the start with its own error", async () => {
         const failed = await caught(
             system()

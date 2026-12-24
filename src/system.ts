@@ -31,8 +31,21 @@ export function provideCanonicals(
             "provideCanonicals keeps in the cache of the context (ctx.cache) and takes no cache of its own; a manager with its own cache is CanonicalManager({ cache })",
         );
     }
+    // The options are taken now: what is written into `config` after this is not read.
+    const taken = { ...config };
     return async (ctx) => {
-        const fcm = createCanonicalManager({ ...config, cache: ctx.cache });
+        // Without a cache in the context the manager would make one of its own, and the
+        // application would share nothing without being told: the compiler says it in
+        // TypeScript, this says it everywhere else. Something that is not a cache is refused by
+        // the manager itself (INVALID_CONFIG).
+        const cache: unknown = (ctx as { cache?: unknown } | undefined)?.cache;
+        if (cache === undefined || cache === null) {
+            throw new FcmError(
+                "INVALID_CONFIG",
+                "provideCanonicals needs the cache of the context (ctx.cache): put a step that gives it before this one — .use(() => ({ cache: createCache() }))",
+            );
+        }
+        const fcm = createCanonicalManager({ ...taken, cache: cache as Cache });
         await fcm.init();
         return { fcm };
     };
