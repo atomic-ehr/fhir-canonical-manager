@@ -6,6 +6,7 @@ import { isFcmError } from "../../../src";
 import { getConfigFromPackageJson, loadPackageJson, readVersion } from "../../../src/cli/index";
 import { initCommand } from "../../../src/cli/init";
 import { listCommand } from "../../../src/cli/list";
+import { pruneCommand } from "../../../src/cli/prune";
 import { resolveCommand } from "../../../src/cli/resolve";
 import { searchParamCommand } from "../../../src/cli/searchparam";
 import { catchConsole, changeWorkDir, tarOf } from "../../utils";
@@ -312,6 +313,44 @@ describe("fcm init", () => {
             expect(fs.readFileSync("package.json", "utf-8")).toBe(before);
         });
     }, 60_000);
+});
+
+describe("fcm prune", () => {
+    test("the record of the configured list stays, the earlier ones are removed and named", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            archive("b.tgz", true, "cli.other");
+            fs.writeFileSync("package.json", JSON.stringify({ name: "mine", fcm: { packageManager: "npm" } }));
+            await catchConsole(() => initCommand(["./a.tgz"]));
+            await catchConsole(() => initCommand(["./b.tgz"]));
+            const caches = () => fs.readdirSync(".fcm").filter((name) => /^[a-f0-9]{64}$/.test(name));
+            const before = caches();
+            expect(before).toHaveLength(2);
+
+            const said = await catchConsole(() => pruneCommand([]));
+
+            const after = caches();
+            expect(after).toHaveLength(1);
+            const gone = before.filter((name) => !after.includes(name));
+            expect(said.join("\n")).toContain("Removed 1:");
+            expect(said.join("\n")).toContain(path.join(".fcm", gone[0] as string));
+            // The commands still find what the list stands on, and build nothing.
+            await catchConsole(() => resolveCommand([U, "--fields", "title"]));
+            expect(caches()).toEqual(after);
+            expect((await catchConsole(() => pruneCommand([]))).join("\n")).toContain("Nothing to remove");
+            const json = await catchConsole(() => pruneCommand(["--json"]));
+            expect(JSON.parse(json.join("\n"))).toEqual([]);
+        });
+    }, 120_000);
+
+    test("no packages configured: an error, and nothing is removed", async () => {
+        await changeWorkDir(dir(), async () => {
+            fs.writeFileSync("package.json", JSON.stringify({ name: "mine" }));
+            fs.mkdirSync(path.join(".fcm", "a".repeat(64)), { recursive: true });
+            await expect(pruneCommand([])).rejects.toThrow("No FHIR packages configured");
+            expect(fs.existsSync(path.join(".fcm", "a".repeat(64)))).toBe(true);
+        });
+    });
 });
 
 describe("fcm resolve", () => {

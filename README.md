@@ -243,6 +243,17 @@ URL:        http://hl7.org/fhir/SearchParameter/Patient-identifier
 Total: 29 search parameters
 ```
 
+#### `fcm prune`
+Remove from `.fcm/` what the packages of the `fcm` section no longer use: the cache folders of earlier
+package lists and the copies kept for them. It prints what it removed.
+
+```bash
+fcm prune
+
+# The removed paths as a JSON array
+fcm prune --json
+```
+
 ### CLI Examples
 
 ```bash
@@ -280,6 +291,7 @@ fcm search --type ValueSet --json > valuesets.json
 | Get search parameters | `fcm searchparam Patient` |
 | Export as JSON | `fcm search --json` |
 | Export params as CSV | `fcm searchparam Patient --format csv` |
+| Remove old cache folders | `fcm prune` |
 | Help | `fcm --help` |
 
 ## Core Concepts
@@ -680,7 +692,7 @@ messages are as before.
 | `INSTALL_FAILED` | a package could not be installed: the `.tgz` or folder is missing, holds no FHIR resources, or bun / npm failed (`cause` holds the original error) |
 | `INVALID_PACKAGE_REF` | a package reference is not `name`, `name@version`, an address or a path: `name@` (an empty version is not the latest), `name#version` (how FHIR writes it), a name with a space, a range (`name@^1` — a list names what is installed, not what would do), a Windows path (`C:\…` — give it with forward slashes). A scope may have dots (`@my.org/pkg`) and a version build metadata (`1.0.0+build.5`). Said before anything is installed — for the list of packages, `addPackages` and the dependencies of a local package |
 | `PACKAGE_INVALID` | an installed package whose `package.json` is not JSON, or a patch that failed on it (`cause`) |
-| `CACHE_FAILED` | the cache folder or its index exists but cannot be read, parsed or removed (`cause`); `flushCache()` and a new `init()` rebuild it |
+| `CACHE_FAILED` | the cache folder or its index exists but cannot be read, parsed or removed (`cause`; `prune()` names the path); `flushCache()` and a new `init()` rebuild it |
 | `IO_FAILED` | a file or folder that exists cannot be read or created (permissions, a file where a folder should be) (`cause`) |
 | `NOT_SUPPORTED` | `addPackages` / `addTgzPackage` / `addLocalPackage` of a manager in memory (`createMemoryManager`) |
 
@@ -829,6 +841,21 @@ Cleans up resources and clears cache from memory (disk cache persists).
 ```typescript
 await manager.destroy();
 ```
+
+### `prune(): Promise<string[]>`
+
+Removes from the working directory what this manager does not name — the records of earlier package
+lists, and the kept copies of archives and local folders, and the fetched archives, that its list no
+longer has — and returns the absolute paths it removed. The answers and `revision()` stay as they are.
+
+```typescript
+const removed = await manager.prune();
+```
+
+A working directory keeps a record with the installed packages for every list of packages it ever had,
+so one whose list changes often grows; nothing is removed unless you ask. The manager must be
+initialized (`NOT_INITIALIZED`), and the directory must be this manager's alone: another manager over
+it loses its files. See [docs/cache.md](docs/cache.md), "What stays on disk, and `prune()`".
 
 ### `revision(): number`
 
@@ -1095,6 +1122,7 @@ The `fcm` command-line interface provides comprehensive FHIR resource management
 | `fcm search [terms...]` | Search resources with advanced filtering |
 | `fcm resolve <url>` | Get a resource by canonical URL |
 | `fcm searchparam <resourceType>` | Display search parameters for a resource type |
+| `fcm prune` | Remove from `.fcm/` what the configured packages no longer use |
 
 ### Global Options
 
@@ -1174,8 +1202,12 @@ workingDir/
 │               └── *.json        # FHIR resources
 ├── archives/<sha256>.tgz     # the bytes of every archive that was added
 ├── locals/<sha256>/          # the files of every local folder that was added
+├── resolve-missing/*.tgz     # the archives `resolveMissing` fetched
 └── README.md                 # the cache folders and their packages, written by the manager
 ```
+
+A folder is kept for every list of packages the directory ever had, and a copy for every archive and
+local folder ever added: `prune()` (`fcm prune`) removes what the manager no longer names.
 
 The working directory belongs to the manager: it writes a `README.md` there. Do not point
 `workingDir` at the root of a project.

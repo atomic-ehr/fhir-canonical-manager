@@ -7,13 +7,17 @@ import * as afs from "node:fs/promises";
 import * as Path from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
+    ARCHIVES_DIR,
     bare,
     cacheRecordPaths,
     calculatePackageLockHash,
     createCacheRecord,
     type ExtendedCache,
+    FETCHED_DIR,
     flushCache as flushCacheFromDisk,
+    LOCALS_DIR,
     loadCacheRecordFromDisk,
+    pruneWorkingDir,
     saveCacheRecordToDisk,
     settingsKeyPart,
 } from "../cache.js";
@@ -201,8 +205,6 @@ const packageOfTgz = async (archivePath: string): Promise<{ id: PackageId; hash:
     };
 };
 
-const ARCHIVES_DIR = "archives";
-
 // The bytes of an archive that was added, kept under their digest. A build installs this copy
 // and never the file at the path: that file may be replaced after it was added, and what is
 // installed under a cache key must be the bytes the key names.
@@ -253,7 +255,6 @@ interface LocalPackageEntry {
     read?: { kept: string; cacheKeyPart: string };
 }
 
-const LOCALS_DIR = "locals";
 // Not of the package: neither copied nor hashed.
 const NOT_OF_A_LOCAL_PACKAGE: ReadonlySet<string> = new Set(["node_modules", ".git"]);
 
@@ -1213,7 +1214,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         const closure = context ? dependencyClosure(context, packagesHeld).edges : [];
         const ranked = rankCandidates(candidates, closure, options?.version);
 
-        const dir = Path.join(workingDir, "resolve-missing");
+        const dir = Path.join(workingDir, FETCHED_DIR);
         // An absence is remembered only when every candidate was looked at and none failed:
         // a download that failed, or a budget that ran out, says nothing about the url.
         let failed = false;
@@ -1377,6 +1378,24 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             if (initialized) destroyNow();
         });
 
+    // What this manager names is what stays: the record of the index in place, the copies of
+    // the archives and local folders of its list, the archives it fetched and still lists.
+    // In the queue like every change: nothing of this manager is being built meanwhile.
+    const prune = (): Promise<string[]> =>
+        exclusive(async () => {
+            ensureInitialized();
+            const live = new Set<string>();
+            if (keyInPlace) live.add(Path.resolve(workingDir, keyInPlace));
+            for (const [path, { kept }] of archives) {
+                live.add(Path.resolve(path));
+                live.add(kept);
+            }
+            for (const entry of localPackages.values()) {
+                if (entry.read) live.add(entry.read.kept);
+            }
+            return pruneWorkingDir(workingDir, live);
+        });
+
     const manager: CanonicalManager = {
         init,
         destroy,
@@ -1385,6 +1404,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         addTgzPackage,
         addLocalPackage,
         flushCache,
+        prune,
         revision: () => revision,
         resolveEntry,
         resolve,

@@ -178,6 +178,84 @@ export const saveCacheRecordToDisk = async (
     await afs.writeFile(cacheIndexFile, JSON.stringify(cacheData, null, 2));
 };
 
+/** The folders of a working directory beside the cache records: the archives kept
+ *  (`<sha256>.tgz`), the local folders kept (`<sha256>/`), the archives `resolveMissing` fetched. */
+export const ARCHIVES_DIR = "archives";
+export const LOCALS_DIR = "locals";
+export const FETCHED_DIR = "resolve-missing";
+
+// A cache record is a folder named by its key, as the manager writes it (lower case).
+const RECORD_NAME = /^[a-f0-9]{64}$/;
+
+const entriesOf = async (dir: string): Promise<import("node:fs").Dirent[]> => {
+    try {
+        return await afs.readdir(dir, { withFileTypes: true });
+    } catch (error) {
+        if (isMissingFile(error)) return [];
+        throw new FcmError("CACHE_FAILED", `Cannot read the cache folder ${dir}`, { cause: error });
+    }
+};
+
+// The README lists the records of the directory: a record that was removed is not listed.
+const forgetInReadme = async (root: string, removedKeys: ReadonlySet<string>): Promise<void> => {
+    if (removedKeys.size === 0) return;
+    const readmePath = Path.join(root, "README.md");
+    let existing: string;
+    try {
+        existing = await afs.readFile(readmePath, "utf-8");
+    } catch (error) {
+        if (isMissingFile(error)) return;
+        throw new FcmError("CACHE_FAILED", `Cannot read ${readmePath}`, { cause: error });
+    }
+    const kept: string[] = [];
+    let dropping = false;
+    for (const line of existing.split("\n")) {
+        const record = /^- `([a-f0-9]{64})`/.exec(line);
+        // A record is its line and the indented lines of its packages under it.
+        if (record) dropping = removedKeys.has(record[1] as string);
+        else if (!/^\s+\S/.test(line)) dropping = false;
+        if (!dropping) kept.push(line);
+    }
+    const next = kept.join("\n");
+    if (next === existing) return;
+    try {
+        await afs.writeFile(readmePath, next);
+    } catch (error) {
+        throw new FcmError("CACHE_FAILED", `Cannot write ${readmePath}`, { cause: error });
+    }
+};
+
+/**
+ * Removes from a working directory what `live` (absolute paths) does not name: the cache records,
+ * and everything in the folders of kept archives, kept local folders and fetched archives.
+ * Nothing else in the directory is touched. Returns the absolute paths removed, sorted. No
+ * working directory: nothing to do; a folder or file that cannot be removed is a failure
+ * (CACHE_FAILED) that names it.
+ */
+export const pruneWorkingDir = async (workingDir: string, live: ReadonlySet<string>): Promise<string[]> => {
+    const root = Path.resolve(workingDir);
+    const found: string[] = [];
+    for (const entry of await entriesOf(root)) {
+        if (entry.isDirectory() && RECORD_NAME.test(entry.name)) found.push(Path.join(root, entry.name));
+    }
+    for (const folder of [ARCHIVES_DIR, LOCALS_DIR, FETCHED_DIR]) {
+        for (const entry of await entriesOf(Path.join(root, folder))) found.push(Path.join(root, folder, entry.name));
+    }
+    const removed = found.filter((path) => !live.has(path)).sort();
+    for (const path of removed) {
+        try {
+            await afs.rm(path, { recursive: true, force: true });
+        } catch (error) {
+            throw new FcmError("CACHE_FAILED", `Cannot remove ${path}`, { cause: error });
+        }
+    }
+    await forgetInReadme(
+        root,
+        new Set(removed.filter((path) => Path.dirname(path) === root).map((path) => Path.basename(path))),
+    );
+    return removed;
+};
+
 /** Removes every cache record of the working directory. No working directory: nothing to do; a
  *  folder or file that cannot be removed is a failure (CACHE_FAILED). */
 export const flushCache = async (workingDir: string): Promise<void> => {

@@ -251,6 +251,35 @@ Returns the full JSON resource or selected fields:
 }
 ```
 
+### fcm prune
+
+Remove from `.fcm/` what the packages of the `fcm` section no longer use.
+
+```bash
+fcm prune [options]
+```
+
+**Options:**
+- `--json` - Print the removed paths as a JSON array
+
+**What it does:**
+1. Reads the `fcm` section of `package.json` (no packages configured is an error)
+2. Finds — or builds — the cache folder of that list of packages
+3. Removes every other cache folder of `.fcm/`, and the kept copies of archives and local folders, and
+   the fetched archives, that the list no longer has (`CanonicalManager.prune()`)
+4. Prints the paths it removed, or `Nothing to remove`
+
+Every `fcm init <package>` that changes the list leaves a cache folder with a full copy of the
+packages; `fcm prune` keeps the one in use. Nothing outside `.fcm/` is touched.
+
+**Example:**
+```bash
+$ fcm prune
+Removed 2:
+  .fcm/3f2a9c…
+  .fcm/archives/9c41e0….tgz
+```
+
 ## CLI Implementation Details
 
 ### Main Entry Point

@@ -10,6 +10,7 @@ import type { Config, PackageManager } from "../index.js";
 // Command handlers
 import { initCommand } from "./init.js";
 import { listCommand } from "./list.js";
+import { pruneCommand } from "./prune.js";
 import { resolveCommand } from "./resolve.js";
 import { searchCommand } from "./search.js";
 import { searchParamCommand } from "./searchparam.js";
@@ -47,6 +48,7 @@ Commands:
   search       Search for resources
   resolve      Get a resource by canonical URL
   searchparam  Display search parameters for a resource type
+  prune        Remove what the configured packages no longer use from .fcm
 
 Options:
   --help     Show help
@@ -58,6 +60,7 @@ Examples:
   fcm search Patient
   fcm resolve http://hl7.org/fhir/StructureDefinition/Patient
   fcm searchparam Patient
+  fcm prune
 `);
 }
 
@@ -95,6 +98,7 @@ async function main() {
         search: searchCommand,
         resolve: resolveCommand,
         searchparam: searchParamCommand,
+        prune: pruneCommand,
     };
 
     if (!commands[command]) {

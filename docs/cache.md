@@ -129,5 +129,49 @@ Every way an answer can change already goes through one build-aside-and-swap ste
 What this does **not** give: if that `init()` fails (no network), the manager is empty until an `init()`
 succeeds — `flushCache()` has already removed the records on disk. Rebuilding from the registry aside
 and swapping only on success needs a folder per build rather than per list of packages; that is tracked
-with the clean-up of old cache folders (FHIR-113) and content-addressed keys for packages named by an
-address or `@latest` (FHIR-114).
+with content-addressed keys for packages named by an address or `@latest` (FHIR-114).
+
+## What stays on disk, and `prune()`
+
+A working directory keeps a record — a folder named by its cache key, with the index and the installed
+packages — for **every** list of packages it ever had, and beside the records a copy of every archive
+(`archives/<sha256>.tgz`) and of every local folder (`locals/<sha256>/`) that was ever added, and every
+archive `resolveMissing` fetched (`resolve-missing/`). Nothing of it is removed as the list changes: a
+record that is not in use is a warm start for the manager that names that list next. So a directory
+whose list changes often grows — a package added one at a time leaves a record with a full copy of the
+packages for each step.
+
+`prune()` removes what the manager does **not** name and returns the absolute paths it removed, sorted:
+
+```typescript
+const removed = await fcm.prune();   // ["/work/.fcm/3f2a…", "/work/.fcm/archives/9c41….tgz"]
+```
+
+What the manager names, and so what stays:
+
+- the record of the index in place;
+- the kept copies of the archives and of the local folders of its list;
+- the fetched archives its list still has.
+
+Everything else in those four places goes — the other records, the other copies, files a build left
+half-written — and the `README.md` of the directory no longer lists the records that were removed.
+Files and folders that are not the cache's are not touched.
+
+- **The answers stay.** No index is rebuilt and `revision()` does not move.
+- **It is a change like the others**: it waits for the change before it, and a package being added is
+  in place before anything is removed.
+- **The manager must be initialized** (`NOT_INITIALIZED`): one that holds no index names nothing, and
+  would remove everything — that is `flushCache()`.
+- **A path that cannot be removed is `CACHE_FAILED`**, naming the path, with the cause. What was removed
+  before it stays removed; ask again when the cause is gone.
+- A manager with nothing on disk (`createMemoryManager`, `createResolver`, `createXverResolver`)
+  removes nothing and answers `[]`; a chain asks each of its managers.
+
+**The directory must be this manager's alone when you call it.** The manager knows what *it* names and
+cannot know what another manager over the same directory — in this process or another — stands on: a
+marker left on disk would lie after a crash, and an age limit would be a guess. So nothing is ever
+removed without being asked for, and `prune()` removes the records of every other list. Another manager
+over that directory then fails to read its files (`READ_FAILED`) until it builds them again
+(`flushCache()` and `init()`). `flushCache()` has the same reach: it removes every record.
+
+From the command line: `fcm prune` keeps what the packages of the `fcm` section stand on in `.fcm/`.

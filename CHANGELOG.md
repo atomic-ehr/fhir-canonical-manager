@@ -2,6 +2,23 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
+## Unreleased
+
+- `prune()`: removes from the working directory what the manager does not name — the cache folders of
+  earlier package lists, and the kept copies of archives (`archives/`) and local folders (`locals/`),
+  and the fetched archives (`resolve-missing/`), that its list no longer has — and returns the absolute
+  paths it removed. A working directory keeps a folder with the installed packages for every list of
+  packages it ever had, and nothing removed them before. The answers and `revision()` stay; the
+  `README.md` of the directory no longer lists what was removed; a manager that is not initialized is
+  `NOT_INITIALIZED`, a path that cannot be removed is `CACHE_FAILED` naming it. Nothing is removed
+  without being asked for: the directory must be this manager's alone, another manager over it loses
+  its files (`docs/cache.md`, "What stays on disk, and `prune()`").
+- `fcm prune` (`--json`): the same for `.fcm/` of a project, keeping what the packages of the `fcm`
+  section stand on.
+- **Breaking for a manager written by hand:** `CanonicalManager` has `prune(): Promise<string[]>`. One
+  that keeps nothing on disk answers `[]`; `createResolver`, `createMemoryManager` and
+  `createXverResolver` do, and `chainManagers` asks each of its managers.
+
 ## 0.1.2
 
 - `provideCanonicals(config)` and `closeCanonicals`: the manager as a step of `system()` of

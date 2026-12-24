@@ -50,6 +50,8 @@ Three rules the rest follows from:
 | `packages: ["name@"]`, `"name#1.0.0"`, `"name@^1"` | `name`, `name@version`, an address or a path; anything else is `INVALID_PACKAGE_REF` | 0.1.0 |
 | `registry: ""` to mean the default | leave the field out; a named, empty registry is `INVALID_CONFIG` | 0.1.0 |
 | a manager written by hand (`{ resolveEntry, read, … }`) | add `revision(): number`, or build it with `createResolver({ resolveEntry, read, revision })` | 0.0.38 |
+| a manager written by hand, again | add `prune(): Promise<string[]>` — `async () => []` when it keeps nothing on disk; `createResolver` has it | 0.2.0 |
+| removed old cache folders by hand | `await fcm.prune()` (`fcm prune`): removes what the manager does not name and returns the paths | 0.2.0 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
 | removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
 | changed an object the manager answered (`entry.package.version = …`) | answers are copies; change your own | 0.0.38 |

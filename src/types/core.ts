@@ -298,6 +298,15 @@ export interface CanonicalManager {
     addLocalPackage(config: LocalPackageConfig): Promise<PackageId>;
     flushCache(): Promise<void>;
     /**
+     * Removes from the working directory what this manager does not name: the cache records of
+     * other package lists, and the kept copies of archives and local folders, and the fetched
+     * archives, that its list no longer has. Returns the absolute paths removed. The answers
+     * and `revision()` stay as they are. The manager must be initialized (`NOT_INITIALIZED`).
+     * Another manager over the same working directory loses its files: call it when the
+     * directory is this manager's alone. A manager with nothing on disk removes nothing.
+     */
+    prune(): Promise<string[]>;
+    /**
      * A number that grows each time what the manager answers may have changed: its index
      * built (`init`, a package added, a package fetched by `resolveMissing`) or dropped
      * (`destroy`, `flushCache`). It never goes back, and asking changes nothing. Who keeps

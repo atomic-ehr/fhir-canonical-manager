@@ -144,6 +144,12 @@ export function chainManagers(...managers: CanonicalManager[]): CanonicalManager
             idOf.clear();
             for (const manager of managers) await manager.flushCache();
         },
+        // Each manager removes what is its own to remove; the chain keeps nothing on disk.
+        prune: async () => {
+            const removed: string[] = [];
+            for (const manager of managers) removed.push(...(await manager.prune()));
+            return removed;
+        },
         // Every part only grows, so the sum grows whenever one of them does — while it is a
         // number that can be told from the next one. A part that is not a count (NaN, a
         // fraction, a negative) or a sum past the exact integers is an error, not a revision
@@ -223,6 +229,7 @@ export function createResolver(functions: ResolverFunctions): CanonicalManager {
         init: async () => ({}),
         destroy: async () => {},
         flushCache: async () => {},
+        prune: async () => [],
         revision: functions.revision ?? (() => 0),
         packages: async () => [],
         addPackages: async () => notSupported("addPackages"),
