@@ -47,7 +47,8 @@ const dispatch = async (args: string[]): Promise<void> => {
     const command = args[0];
     if (!command || command === "--help" || command === "-h") return showHelp();
     if (command === "--version" || command === "-v") return console.log(readVersion());
-    const handler = commands[command];
+    // Only what the table itself names: `constructor` is a key of every object, not a command.
+    const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
     if (!handler) throw new Error(`Unknown command '${command}'\nRun 'fcm --help' for usage information`);
     await handler(args.slice(1));
 };

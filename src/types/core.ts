@@ -263,8 +263,9 @@ export interface ResolveMissingConfig {
     fetch?: typeof fetch;
     /**
      * Also take the packages of the FHIR specification itself from the catalog: `hl7.fhir.r<N>.core`
-     * and every other part of it (`corexml`, `elements`, `examples`, `expansions`, `search`).
-     * Default false: the specification is installed on purpose, never fetched for one url.
+     * and every other part of it (`corexml`, `elements`, `examples`, `expansions`, `search` — any
+     * name of the shape `hl7.fhir.r<N>[b].<part>`). Default false: the specification is installed
+     * on purpose, never fetched for one url.
      */
     allowCore?: boolean;
 }

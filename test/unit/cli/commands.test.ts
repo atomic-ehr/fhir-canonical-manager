@@ -404,10 +404,13 @@ describe("fcm: a run, its output and its exit code", () => {
             for (const args of [["--version"], ["-v"]]) {
                 expect(await ran(args)).toEqual({ code: 0, said: [own.version] });
             }
-            expect(await ran(["nope"])).toEqual({
-                code: 1,
-                said: ["ERROR: Error: Unknown command 'nope'\nRun 'fcm --help' for usage information"],
-            });
+            // `constructor` and `toString` are keys of every object, not commands of the table
+            for (const command of ["nope", "constructor", "toString", "__proto__"]) {
+                expect(await ran([command])).toEqual({
+                    code: 1,
+                    said: [`ERROR: Error: Unknown command '${command}'\nRun 'fcm --help' for usage information`],
+                });
+            }
         });
     });
 

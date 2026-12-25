@@ -10,14 +10,19 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   exit code, and only the entry ends the process. What a user sees is the same except: an error is one
   message (its hint lines follow in it), `fcm searchparam` without a resource type prints its usage,
   and `fcm resolve` says "Resource not found" only for `NOT_FOUND` — a version that is not loaded
-  (`NO_MATCH`) is printed with its own message, as before.
+  (`NO_MATCH`) is printed with its own message, as before. And `fcm constructor` (any name every
+  object has: `toString`, `__proto__`) is an unknown command: it ended with 0 and printed nothing.
 
-- One rule says which packages are the FHIR specification itself, and one which of them is the core
+- **Breaking: `resolveMissing` without `allowCore` holds back every package of the FHIR specification.**
+  One rule says which packages are the FHIR specification itself, and one which of them is the core
   (`isSpecificationPackage`, `isCorePackage` in `src/manager/package-spec.ts`); there were two patterns
   that did not agree. Two things change. `resolveMissing` without `allowCore` no longer installs
   `hl7.fhir.r<N>.examples`, `.corexml` or `.search`: only `core`, `expansions` and `elements` were held
   back, while `hl7.fhir.r4.examples` holds every definition of the core and the catalog names it for
-  them — the core came in through it for one url. And a package that depends on `hl7.fhir.r4b.core` is
+  them — the core came in through it for one url. Every name of the shape `hl7.fhir.r<N>[b].<part>` is
+  the specification's, a part it publishes later too. A url that was answered this way is now
+  `NOT_FOUND`: add the package to `packages`, or set `allowCore: true`
+  ([docs/migrating-to-ctx.md](docs/migrating-to-ctx.md)). And a package that depends on `hl7.fhir.r4b.core` is
   no longer warned about as having "no core dependency": the pattern of the scanner did not know `r4b`.
   The `kind` a catalog gives is not used: packages2.fhir.org calls `hl7.fhir.r5.core` an
   implementation guide and `hl7.fhir.r4b.examples` a core.

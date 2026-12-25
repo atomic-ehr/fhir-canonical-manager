@@ -52,6 +52,7 @@ Three rules the rest follows from:
 | a manager written by hand (`{ resolveEntry, read, … }`) | add `revision(): number`, or build it with `createResolver({ resolveEntry, read, revision })` | 0.0.38 |
 | a manager written by hand, again | add `prune(): Promise<string[]>` — `async () => []` when it keeps nothing on disk; `createResolver` has it | 0.2.0 |
 | removed old cache folders by hand | `await fcm.prune()` (`fcm prune`): removes what the manager does not name and returns the paths | 0.2.0 |
+| `resolveMissing` that brought in `hl7.fhir.r<N>.examples`, `.corexml` or `.search` for a url of the core | name the package in `packages`, or set `resolveMissing.allowCore: true`; without it every package named `hl7.fhir.r<N>[b].<part>` is held back and the url is `NOT_FOUND` | 0.3.0 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
 | removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
 | changed an object the manager answered (`entry.package.version = …`) | answers are copies; change your own | 0.0.38 |
@@ -196,6 +197,7 @@ see its `docs/migrating-to-ctx.md`).
 - [ ] Questions about a url several packages hold give `sourceContext` or `version`, or `Config.choice` is set.
 - [ ] Package references are `name`, `name@version`, an address or a path.
 - [ ] A manager written by hand has `revision()`.
+- [ ] With `resolveMissing`, the packages of the FHIR specification are in `packages` (or `allowCore: true` is set).
 - [ ] Anything kept over the manager's answers is keyed by `revision()`.
 - [ ] `workingDir` is a folder of its own; `.fcm/` is in `.gitignore`.
 - [ ] The application makes one `createCache()` and gives it to the manager and to fhirschema.

@@ -630,6 +630,8 @@ describe("resolveMissing", () => {
             "hl7.fhir.r4.expansions",
             "hl7.fhir.r4.search",
             "hl7.fhir.r4b.examples",
+            // the whole shape is the specification's: a part it has not published yet too
+            "hl7.fhir.r7.guide",
         ]) {
             expect(await asked(part)).toEqual({ answered: undefined, downloads: [] });
             expect(await asked(part, false)).toEqual({ answered: undefined, downloads: [] });

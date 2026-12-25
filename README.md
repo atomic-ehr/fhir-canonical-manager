@@ -497,7 +497,8 @@ await manager.resolveEntry(
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
   FHIR major.minor (an entry without one is not taken); the packages the FHIR specification
   itself is published as (`hl7.fhir.r<N>.core` and every other part: `corexml`, `elements`,
-  `examples`, `expansions`, `search`; `r4b` too) are not installed this way unless
+  `examples`, `expansions`, `search`; `r4b` too — any name of the shape
+  `hl7.fhir.r<N>[b].<part>`, which is the specification's alone) are not installed this way unless
   `allowCore: true` — `hl7.fhir.r4.examples` holds every definition of the core, and a catalog
   names it for them; with `package` asked for, only that package. Order: the packages the package in `sourceContext`
   depends on — directly or through its dependencies, nearest first, each in the version that is

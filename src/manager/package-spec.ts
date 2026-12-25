@@ -20,12 +20,18 @@ const PACKAGE_NAME = /^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
 export const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
 
 // The FHIR specification is published as packages named hl7.fhir.r<N>[b].<part>: core, corexml,
-// elements, examples, expansions, search. The name is the only thing that tells them: the `kind`
-// a catalog gives is not kept right (packages2.fhir.org calls hl7.fhir.r5.core "fhir.ig" and
-// hl7.fhir.r4b.examples "fhir.core").
+// elements, examples, expansions, search. The whole pattern is taken as the specification's, not
+// the six parts published so far: a part it adds later (`hl7.fhir.r7.<new>`) is held back like
+// the others without a change here, and no implementation guide is named this way. The name is
+// the only thing that tells them: the `kind` a catalog gives is not kept right (packages2.fhir.org
+// calls hl7.fhir.r5.core "fhir.ig" and hl7.fhir.r4b.examples "fhir.core").
 const SPECIFICATION_PACKAGE = /^hl7\.fhir\.r\d+b?\.([a-z]+)$/;
 
-/** A package the FHIR specification itself is published as, whatever part of it: `hl7.fhir.r4.core`, `hl7.fhir.r4b.examples`. */
+/**
+ * A package the FHIR specification itself is published as, whatever part of it:
+ * `hl7.fhir.r4.core`, `hl7.fhir.r4b.examples`. Every name of the shape `hl7.fhir.r<N>[b].<part>`
+ * is one, a part not published yet too.
+ */
 export const isSpecificationPackage = (name: string): boolean => SPECIFICATION_PACKAGE.test(name);
 
 /** The package of the definitions of a FHIR version: `hl7.fhir.r4.core`, `hl7.fhir.r4b.core`. */
