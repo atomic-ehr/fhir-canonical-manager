@@ -261,7 +261,11 @@ export interface ResolveMissingConfig {
     maxInstalls?: number;
     /** The fetch used for the catalog and the downloads. Default `globalThis.fetch`. */
     fetch?: typeof fetch;
-    /** Also take the core packages (`hl7.fhir.rN.core`, `.expansions`, `.elements`) from the catalog. Default false: the core is installed on purpose, never fetched for one url. */
+    /**
+     * Also take the packages of the FHIR specification itself from the catalog: `hl7.fhir.r<N>.core`
+     * and every other part of it (`corexml`, `elements`, `examples`, `expansions`, `search`).
+     * Default false: the specification is installed on purpose, never fetched for one url.
+     */
     allowCore?: boolean;
 }
 

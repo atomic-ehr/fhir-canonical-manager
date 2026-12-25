@@ -478,7 +478,7 @@ const manager = CanonicalManager({
         catalog: "https://packages2.fhir.org/packages", // GET <catalog>/catalog?canonical=<url>
         fhirVersion: "4.0.1",                           // only packages of this FHIR version
         maxInstalls: 10,                                // per manager; default 10
-        allowCore: false,                               // the core packages from the catalog too; default false
+        allowCore: false,                               // the packages of the specification too; default false
         // fetch: myFetch,                              // default globalThis.fetch
     },
 });
@@ -495,9 +495,11 @@ await manager.resolveEntry(
   A url that is loaded, even outside the context of the reference, is answered from what is loaded:
   the catalog is asked only for a url nothing loaded answers.
 - Candidates: the packages the catalog names for the url whose `fhirVersion` is the same
-  FHIR major.minor (an entry without one is not taken); the core packages
-  (`hl7.fhir.rN.core` / `expansions` / `elements`) are not installed this way unless `allowCore: true`; with
-  `package` asked for, only that package. Order: the packages the package in `sourceContext`
+  FHIR major.minor (an entry without one is not taken); the packages the FHIR specification
+  itself is published as (`hl7.fhir.r<N>.core` and every other part: `corexml`, `elements`,
+  `examples`, `expansions`, `search`; `r4b` too) are not installed this way unless
+  `allowCore: true` — `hl7.fhir.r4.examples` holds every definition of the core, and a catalog
+  names it for them; with `package` asked for, only that package. Order: the packages the package in `sourceContext`
   depends on — directly or through its dependencies, nearest first, each in the version that is
   named (a range, `^1.0.0`, names none) — then the version asked for, then the newest. A catalog
   knows the versions of packages, not of the resources in them: the first candidate that has the

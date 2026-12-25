@@ -73,7 +73,14 @@ import type {
     TgzPackageConfig,
 } from "../types/index.js";
 import { applyIndexEntryPatches } from "./index-patch.js";
-import { isAddressSpec, isPathSpec, normalizePackageSpec, parsePackageRef, tagOf } from "./package-spec.js";
+import {
+    isAddressSpec,
+    isPathSpec,
+    isSpecificationPackage,
+    normalizePackageSpec,
+    parsePackageRef,
+    tagOf,
+} from "./package-spec.js";
 
 /**
  * Resolve the effective `packageIndex` mode, translating the deprecated
@@ -104,9 +111,6 @@ const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
 
 /** A diagnostics sink plus the backing entries array exposed via `report()`. */
 type CatalogEntry = { name: string; version: string; fhirVersion?: string; url?: string };
-
-// The core packages are never fetched this way: a run states its core.
-const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/;
 
 const majorMinor = (v: string): string => v.split(".").slice(0, 2).join(".");
 
@@ -1307,7 +1311,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
                 typeof e?.name === "string" &&
                 typeof e?.version === "string" &&
                 typeof e?.fhirVersion === "string" &&
-                (rm.allowCore === true || !CORE_PACKAGE.test(e.name)) &&
+                // The specification is never fetched for one url: a run states its core.
+                (rm.allowCore === true || !isSpecificationPackage(e.name)) &&
                 majorMinor(e.fhirVersion) === fhir &&
                 (!options?.package || e.name === options.package),
         );

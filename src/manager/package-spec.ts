@@ -19,6 +19,18 @@ export const normalizePackageSpec = (spec: string): string => {
 const PACKAGE_NAME = /^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
 export const PACKAGE_VERSION = /^[a-zA-Z0-9._+-]+$/;
 
+// The FHIR specification is published as packages named hl7.fhir.r<N>[b].<part>: core, corexml,
+// elements, examples, expansions, search. The name is the only thing that tells them: the `kind`
+// a catalog gives is not kept right (packages2.fhir.org calls hl7.fhir.r5.core "fhir.ig" and
+// hl7.fhir.r4b.examples "fhir.core").
+const SPECIFICATION_PACKAGE = /^hl7\.fhir\.r\d+b?\.([a-z]+)$/;
+
+/** A package the FHIR specification itself is published as, whatever part of it: `hl7.fhir.r4.core`, `hl7.fhir.r4b.examples`. */
+export const isSpecificationPackage = (name: string): boolean => SPECIFICATION_PACKAGE.test(name);
+
+/** The package of the definitions of a FHIR version: `hl7.fhir.r4.core`, `hl7.fhir.r4b.core`. */
+export const isCorePackage = (name: string): boolean => SPECIFICATION_PACKAGE.exec(name)?.[1] === "core";
+
 /** A package named by where its archive is served. The scheme of a url is written in any case. */
 export const isAddressSpec = (spec: string): boolean => /^https?:\/\//i.test(spec);
 

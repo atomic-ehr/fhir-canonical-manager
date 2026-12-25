@@ -947,6 +947,66 @@ describe("Scanner Module", () => {
     });
 });
 
+describe("loadPackage: what it warns about a package without its core", () => {
+    let tempDir: string;
+    beforeEach(async () => {
+        tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "scanner-core-"));
+    });
+    afterEach(async () => {
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    });
+
+    const warningOf = async (packageJson: Record<string, unknown>): Promise<string | undefined> => {
+        const packagePath = path.join(tempDir, String(packageJson.name));
+        await fs.mkdir(packagePath, { recursive: true });
+        await fs.writeFile(path.join(packagePath, "package.json"), JSON.stringify(packageJson));
+        await fs.writeFile(
+            path.join(packagePath, ".index.json"),
+            JSON.stringify({
+                "index-version": 1,
+                files: [{ filename: "P.json", resourceType: "StructureDefinition", id: "P", url: "http://ex/P" }],
+            }),
+        );
+        await touchFile(path.join(packagePath, "P.json"));
+        return loadPackage(packagePath, createCacheRecord(), mkScanOptions());
+    };
+    const guide = (dependencies?: Record<string, string>) => ({
+        name: "example.guide",
+        version: "1.0.0",
+        fhirVersions: ["4.3.0"],
+        ...(dependencies ? { dependencies } : {}),
+    });
+
+    test("the core of any FHIR version is a core: R4, R4B, R5", async () => {
+        for (const core of ["hl7.fhir.r4.core", "hl7.fhir.r4b.core", "hl7.fhir.r5.core", "hl7.fhir.r10.core"]) {
+            expect(await warningOf(guide({ [core]: "1.0.0" }))).toBeUndefined();
+        }
+    });
+
+    test("the core itself needs no core", async () => {
+        expect(
+            await warningOf({ name: "hl7.fhir.r4b.core", version: "4.3.0", fhirVersions: ["4.3.0"] }),
+        ).toBeUndefined();
+    });
+
+    test("another part of the specification is not its core, nor is a package named alike", async () => {
+        const said = "example.guide: no core dependency";
+        expect(await warningOf(guide())).toBe(said);
+        for (const other of [
+            "hl7.fhir.r4.examples",
+            "hl7.fhir.r4b.expansions",
+            "hl7.fhir.r4.corexml",
+            "hl7.fhir.us.core",
+            "hl7.fhir.r4.core.extra",
+            "my.hl7.fhir.r4.core",
+            "hl7.fhir.rx.core",
+            "hl7.fhir.r.core",
+        ]) {
+            expect(await warningOf(guide({ [other]: "1.0.0" }))).toBe(said);
+        }
+    });
+});
+
 describe("readPatchedPackageJson: a patch that fails is the error of the package", () => {
     test("PACKAGE_INVALID with the cause, not a raw error", async () => {
         const { readPatchedPackageJson } = await import("../../../src/package");

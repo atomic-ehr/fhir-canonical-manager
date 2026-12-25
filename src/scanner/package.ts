@@ -7,13 +7,10 @@ import * as path from "node:path";
 import type { ExtendedCache } from "../cache.js";
 import { FcmError } from "../errors.js";
 import { fileExists } from "../fs/index.js";
+import { isCorePackage } from "../manager/package-spec.js";
 import { applyPatches } from "../patches.js";
 import type { PackageIndexMode, PackageJson, Patches, PatchReportSink } from "../types/index.js";
 import { collectFromDirectory, collectFromIndex, commitEntries } from "./processor.js";
-
-const CORE_PACKAGE_PATTERN = /^hl7\.fhir\.r\d+\.core$/;
-
-const isCorePackage = (name: string): boolean => CORE_PACKAGE_PATTERN.test(name);
 
 const hasCorePackageDependency = (dependencies: Record<string, string> | undefined): boolean => {
     if (!dependencies) return false;

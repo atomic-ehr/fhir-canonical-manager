@@ -594,6 +594,61 @@ describe("resolveMissing", () => {
         expect(withCore.requests.filter((u) => u.endsWith(".tgz"))).toEqual(["https://cdn.test/core.tgz"]);
     });
 
+    test("every part of the specification is taken only with allowCore, a package named alike always", async () => {
+        const only = (name: string): Served => ({
+            catalog: {
+                [PROFILE]: [{ name, version: "4.0.1", fhirVersion: "4.0.1", url: "https://cdn.test/part.tgz" }],
+            },
+            files: { "https://cdn.test/part.tgz": packageTgz(name, "4.0.1", PROFILE) },
+        });
+        const asked = async (name: string, allowCore?: boolean) => {
+            const s = server(only(name));
+            const m = CanonicalManager({
+                packages: [],
+                workingDir: dir(),
+                resolveMissing: {
+                    catalog: CATALOG,
+                    fhirVersion: "4.0.1",
+                    fetch: s.fetch,
+                    ...(allowCore === undefined ? {} : { allowCore }),
+                },
+            });
+            await m.init();
+            const answered = await m.resolveEntry(PROFILE).then(
+                (entry) => entry.package?.name,
+                () => undefined,
+            );
+            return { answered, downloads: s.requests.filter((u) => u.endsWith(".tgz")) };
+        };
+
+        // hl7.fhir.r4.examples holds every definition of the core, and the catalog names it for them.
+        for (const part of [
+            "hl7.fhir.r4.core",
+            "hl7.fhir.r4.corexml",
+            "hl7.fhir.r4.elements",
+            "hl7.fhir.r4.examples",
+            "hl7.fhir.r4.expansions",
+            "hl7.fhir.r4.search",
+            "hl7.fhir.r4b.examples",
+        ]) {
+            expect(await asked(part)).toEqual({ answered: undefined, downloads: [] });
+            expect(await asked(part, false)).toEqual({ answered: undefined, downloads: [] });
+        }
+        expect(await asked("hl7.fhir.r4.examples", true)).toEqual({
+            answered: "hl7.fhir.r4.examples",
+            downloads: ["https://cdn.test/part.tgz"],
+        });
+        for (const guide of [
+            "hl7.fhir.us.core",
+            "hl7.fhir.rdsuwearme",
+            "hl7.fhir.r.examples",
+            "hl7.fhir.r4.core.extra",
+            "x.hl7.fhir.r4.core",
+        ]) {
+            expect(await asked(guide)).toEqual({ answered: guide, downloads: ["https://cdn.test/part.tgz"] });
+        }
+    });
+
     test("a source context orders what passes the filters; it does not replace them", async () => {
         const s = server(twoVersions());
         const m = CanonicalManager({
