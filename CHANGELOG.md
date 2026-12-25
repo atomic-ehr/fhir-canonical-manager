@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.3.0
 
 - The CLI has no test mode. Its commands asked `NODE_ENV === "test"` (two of them `BUN_TEST` too) in 14
   places and threw there instead of ending the process, so the tests ran a path no user runs. Now a
