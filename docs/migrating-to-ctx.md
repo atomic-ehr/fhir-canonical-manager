@@ -53,6 +53,7 @@ Three rules the rest follows from:
 | a manager written by hand, again | add `prune(): Promise<string[]>` — `async () => []` when it keeps nothing on disk; `createResolver` has it | 0.2.0 |
 | removed old cache folders by hand | `await fcm.prune()` (`fcm prune`): removes what the manager does not name and returns the paths | 0.2.0 |
 | `resolveMissing` that brought in `hl7.fhir.r<N>.examples`, `.corexml` or `.search` for a url of the core | name the package in `packages`, or set `resolveMissing.allowCore: true`; without it every package named `hl7.fhir.r<N>[b].<part>` is held back and the url is `NOT_FOUND` | 0.3.0 |
+| `packageManager: "npm"` and a token for the registry in `~/.npmrc` | put the token in the address: `registry: "https://user:token@host/…"`; the installer no longer reads the user's `~/.npmrc` or `~/.bunfig.toml` | 0.4.0 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
 | removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
 | changed an object the manager answered (`entry.package.version = …`) | answers are copies; change your own | 0.0.38 |

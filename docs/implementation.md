@@ -336,17 +336,25 @@ const testDir = path.join(process.cwd(), "tmp", "test-" + Date.now());
 
 ## Security Considerations
 
-### Registry Authentication Bypass
-**Location:** [src/index.ts:396-401](../src/index.ts#L396-L401)
+### The installer is started without a shell and without the user's configuration
+**Location:** `installSinglePackage` in [src/package.ts](../src/package.ts)
 
-For Bun with FHIR registry:
+`bun add` / `npm add` is started with a list of arguments (`execFile`), so nothing in a package
+reference, a path or a registry address is read as a command. Its environment is the manager's
+own with three values replaced — the same for bun and for npm:
+
 ```typescript
-const env = {
-  ...process.env,
-  HOME: workingDir,  // Prevent reading user's .npmrc
-  NPM_CONFIG_USERCONFIG: "/dev/null"  // Extra safety
-};
+const installerEnv = (pwd: string): NodeJS.ProcessEnv => ({
+    ...process.env,
+    HOME: pwd,                      // ~/.npmrc, ~/.bunfig.toml; the installer's own cache
+    XDG_CONFIG_HOME: pwd,           // bun reads .bunfig.toml from there too
+    NPM_CONFIG_USERCONFIG: devNull, // the file this variable names
+});
 ```
+
+So the registry asked is the one the manager was given, and a token the user keeps for that
+host is not sent to it. npm is also started with `--no-audit --no-update-notifier`: it asks
+for the package and for nothing else.
 
 ### Input Validation
 - Canonical URLs are validated as strings

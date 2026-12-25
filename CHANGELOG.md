@@ -2,6 +2,19 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
+## Unreleased
+
+- **Breaking for a setup that relied on it: npm no longer reads the user's `~/.npmrc`.** The
+  installer (`bun add` / `npm add`) was started through a shell from one string, and only bun was
+  kept from the user's configuration. With `packageManager: "npm"` every request to the registry
+  the manager was given carried the token the user keeps for that host in `~/.npmrc`, and npm
+  also asked that registry for its advisories and for a newer npm. Now both are started the same
+  way: a list of arguments and no shell, `HOME` and `XDG_CONFIG_HOME` set to the working
+  directory and `NPM_CONFIG_USERCONFIG` to the null device (bun read `~/.bunfig.toml` from
+  `XDG_CONFIG_HOME` before), npm with `--no-audit --no-update-notifier`. A registry that needs a
+  token gets it in its address (`https://user:token@host/…`). npm now keeps what it downloaded
+  under the working directory, as bun did.
+
 ## 0.3.0
 
 - The CLI has no test mode. Its commands asked `NODE_ENV === "test"` (two of them `BUN_TEST` too) in 14

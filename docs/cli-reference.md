@@ -338,12 +338,17 @@ calls `run(args)` or a command and gets what a user gets.
 
 ## Environment Variables
 
-The CLI reads none. Two are set for the installer the manager starts:
+The CLI reads none. Three are set for the installer the manager starts (`bun add` or `npm add`,
+started without a shell), so that it does not read the user's own configuration:
 
-| Variable | Description |
-|----------|-------------|
-| `HOME` | Overridden during Bun package installation to bypass auth |
-| `NPM_CONFIG_USERCONFIG` | Set to /dev/null for Bun to prevent .npmrc loading |
+| Variable | Set to | So that |
+|----------|--------|---------|
+| `HOME` | the working directory | `~/.npmrc` and `~/.bunfig.toml` are not read, and what the installer downloaded is kept under the working directory |
+| `XDG_CONFIG_HOME` | the working directory | bun does not read `.bunfig.toml` from there |
+| `NPM_CONFIG_USERCONFIG` | the null device | the file this variable names is not read |
+
+The registry asked is the one the manager was given, and a token the user keeps for that host is
+not sent to it. A registry that needs one gets it in its address (`https://user:token@host/…`).
 
 ## File System Usage
 

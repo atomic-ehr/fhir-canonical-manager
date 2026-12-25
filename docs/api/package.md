@@ -31,19 +31,23 @@ workingDir: string      // Installation directory
 registry?: string       // NPM registry URL
 ```
 
-### `detectPackageManager(workingDir): Promise<'bun' | 'npm'>`
+### `detectPackageManager(): 'bun' | 'npm' | undefined`
 
 Detects available package manager.
 
 ```typescript
-const pm = await detectPackageManager('./fhir-cache');
-// Returns: 'bun' or 'npm'
+const pm = detectPackageManager();
+// Returns: 'bun', 'npm', or undefined when neither starts
 ```
 
 #### Detection Logic
 
-1. Check if `bun` command exists
-2. Falls back to `npm` if not available
+1. `bun --version` starts → `bun`
+2. otherwise `npm --version` starts → `npm`
+
+The installer is started without a shell and without the user's own configuration
+(`~/.npmrc`, `~/.bunfig.toml`): see "Environment Variables" in
+[cli-reference.md](../cli-reference.md).
 
 ## Package Installation
 

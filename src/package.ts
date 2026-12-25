@@ -3,8 +3,9 @@
  * Merged from package/detector.ts, package/installer.ts, and package/index.ts
  */
 
-import { type ExecOptions, exec, execSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import * as afs from "node:fs/promises";
+import { devNull } from "node:os";
 import * as Path from "node:path";
 import { promisify } from "node:util";
 import { addressWithoutCredentials, namedReference, textWithoutCredentials } from "./cache.js";
@@ -14,16 +15,15 @@ import { isAddressSpec, isValidPackageRef } from "./manager/package-spec.js";
 import { applyPatches } from "./patches.js";
 import type { PackageJson, PackageManager, PackageName, PackagePatch, PatchReportSink } from "./types/index.js";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
-const shellEscape = (str: string): string => {
-    return str.replace(/'/g, "'\\''");
-};
+/** How much an installer may print before it is stopped. */
+const INSTALLER_OUTPUT_LIMIT = 10 * 1024 * 1024;
 
 export const detectPackageManager = (): PackageManager | undefined => {
     for (const candidate of ["bun", "npm"] as const) {
         try {
-            execSync(`${candidate} --version`, { stdio: "ignore" });
+            execFileSync(candidate, ["--version"], { stdio: "ignore" });
             return candidate;
         } catch {}
     }
@@ -101,9 +101,9 @@ export const readPatchedPackageJson = async (
     }
 };
 
-// The registry as the command line holds it — as it was given, a quote in it escaped — is
-// replaced by where it points: a password with a space in it is not an address a text could
-// be searched for (textWithoutCredentials takes an address up to the space).
+// The registry as the command line holds it — as it was given — is replaced by where it
+// points: a password with a space in it is not an address a text could be searched for
+// (textWithoutCredentials takes an address up to the space).
 const withoutRegistryAsGiven = (text: string, registry?: string): string => {
     if (!registry) return text;
     let named: string;
@@ -112,7 +112,26 @@ const withoutRegistryAsGiven = (text: string, registry?: string): string => {
     } catch {
         named = "(the registry)";
     }
-    return text.replaceAll(shellEscape(registry), named);
+    return text.replaceAll(registry, named);
+};
+
+// What the installer is started with. Its arguments are a list and there is no shell, so
+// nothing in a name, a path or a registry is read as a command. Its environment is the
+// manager's own, except that the user's own configuration is not read — ~/.npmrc and the
+// file NPM_CONFIG_USERCONFIG names (npm and bun), ~/.bunfig.toml and the one under
+// XDG_CONFIG_HOME (bun): the registry asked is the one the manager was given, and a token
+// the user keeps for that host is not sent to it. npm is also told to ask for the package
+// only — no advisories, no look for a newer npm.
+const installerEnv = (pwd: string): NodeJS.ProcessEnv => ({
+    ...process.env,
+    HOME: pwd,
+    XDG_CONFIG_HOME: pwd,
+    NPM_CONFIG_USERCONFIG: devNull,
+});
+
+const INSTALLER_ARGS: Record<PackageManager, string[]> = {
+    bun: ["add"],
+    npm: ["add", "--no-audit", "--no-update-notifier"],
 };
 
 /**
@@ -124,29 +143,12 @@ const installSinglePackage = async (
     packageManager: PackageManager,
     registry?: string,
 ): Promise<void> => {
-    const safePkg = shellEscape(pkg);
-    const safePwd = shellEscape(pwd);
-    const safeRegistry = registry ? shellEscape(registry) : undefined;
-
-    let cmd: string;
-    const opt: ExecOptions = {
-        maxBuffer: 10 * 1024 * 1024,
-    };
-    if (packageManager === "bun") {
-        cmd = safeRegistry
-            ? `bun add '${safePkg}' --cwd='${safePwd}' --registry='${safeRegistry}'`
-            : `bun add --cwd='${safePwd}' '${safePkg}'`;
-        opt.env = {
-            ...process.env,
-            HOME: pwd, // Prevent reading user's .npmrc
-            NPM_CONFIG_USERCONFIG: "/dev/null", // Extra safety
-        };
-    } else {
-        cmd = safeRegistry
-            ? `cd '${safePwd}' && npm add '${safePkg}' --registry='${safeRegistry}'`
-            : `cd '${safePwd}' && npm add '${safePkg}'`;
-    }
-    await execAsync(cmd, opt);
+    const args = [...INSTALLER_ARGS[packageManager], pkg, ...(registry ? [`--registry=${registry}`] : [])];
+    await execFileAsync(packageManager, args, {
+        cwd: pwd,
+        env: installerEnv(pwd),
+        maxBuffer: INSTALLER_OUTPUT_LIMIT,
+    });
 };
 
 export const installPackages = async (
