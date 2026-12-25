@@ -1,6 +1,6 @@
-import { isFcmError, isNotFound } from "../errors.js";
+import { FcmError, isFcmError } from "../errors.js";
 import { CanonicalManager } from "../index.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 export async function resolveCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
@@ -8,24 +8,15 @@ export async function resolveCommand(args: string[]): Promise<void> {
     const fields = options.fields as string | undefined;
 
     if (!url) {
-        console.error("Error: Canonical URL required");
-        console.error("Usage: fcm resolve <canonical-url> [--fields field1,field2]");
-        console.error("Example: fcm resolve http://hl7.org/fhir/StructureDefinition/Patient");
-        if (process.env.NODE_ENV === "test") {
-            throw new Error("Canonical URL required");
-        }
-        process.exit(1);
+        throw new Error(
+            "Canonical URL required\nUsage: fcm resolve <canonical-url> [--fields field1,field2]\nExample: fcm resolve http://hl7.org/fhir/StructureDefinition/Patient",
+        );
     }
 
     // Load config from package.json
     const packageJson = await loadPackageJson();
     if (!packageJson?.fcm?.packages || packageJson.fcm.packages.length === 0) {
-        console.error("Error: No FHIR packages configured");
-        console.error("Run 'fcm init' first to initialize packages");
-        if (process.env.NODE_ENV === "test") {
-            throw new Error("No FHIR packages configured");
-        }
-        process.exit(1);
+        throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
     }
 
     const config = getConfigFromPackageJson(packageJson);
@@ -53,17 +44,13 @@ export async function resolveCommand(args: string[]): Promise<void> {
             console.log(JSON.stringify(resource, null, 2));
         }
     } catch (error) {
-        // "Not found" is said only for the two errors that mean it. Any other one — a file
-        // that cannot be read, a question with more than one answer — is thrown as it is and
-        // printed with its own message.
-        if (!isNotFound(error)) throw error;
-        console.error(
-            isFcmError(error, "NOT_FOUND") ? `Error: Resource not found: ${url}` : `Error: ${(error as Error).message}`,
-        );
-        if (process.env.NODE_ENV === "test") {
-            throw error;
+        // "Not found" is said only for the error that means it. Any other one — a file that
+        // cannot be read, a question with more than one answer, a version that is not loaded —
+        // is thrown as it is and printed with its own message.
+        if (isFcmError(error, "NOT_FOUND")) {
+            throw new FcmError("NOT_FOUND", `Resource not found: ${url}`, { cause: error });
         }
-        process.exit(1);
+        throw error;
     } finally {
         await manager.destroy();
     }

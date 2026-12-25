@@ -3,7 +3,7 @@ import { addressNamesWhoAsks, registryWithSlash } from "../cache.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
 import { CanonicalManager } from "../index.js";
 import { isAddressSpec } from "../manager/package-spec.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./shared.js";
 
 // An address the command was given goes into package.json as it was given — a file of the
 // project, read by whoever reads the project. One that names who asks is said, by the field
@@ -39,13 +39,9 @@ export async function initCommand(args: string[]): Promise<void> {
     const listed: string[] = fcm.packages ?? [];
 
     if (positional.length === 0 && listed.length === 0) {
-        console.error("Error: No packages specified");
-        console.error("Usage: fcm init [packages...]");
-        console.error("Example: fcm init hl7.fhir.r4.core hl7.fhir.us.core@5.0.1");
-        if (process.env.NODE_ENV === "test") {
-            throw new Error("No packages specified");
-        }
-        process.exit(1);
+        throw new Error(
+            "No packages specified\nUsage: fcm init [packages...]\nExample: fcm init hl7.fhir.r4.core hl7.fhir.us.core@5.0.1",
+        );
     }
 
     // The list of the file first, in its order, then what is new: the order is the order of

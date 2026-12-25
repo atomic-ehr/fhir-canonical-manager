@@ -1,5 +1,5 @@
 import { CanonicalManager } from "../index.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 export async function searchCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
@@ -13,12 +13,7 @@ export async function searchCommand(args: string[]): Promise<void> {
     // Load config from package.json
     const packageJson = await loadPackageJson();
     if (!packageJson?.fcm?.packages || packageJson.fcm.packages.length === 0) {
-        console.error("Error: No FHIR packages configured");
-        console.error("Run 'fcm init' first to initialize packages");
-        if (process.env.NODE_ENV === "test" || process.env.BUN_TEST) {
-            throw new Error("No FHIR packages configured");
-        }
-        process.exit(1);
+        throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
     }
 
     const config = getConfigFromPackageJson(packageJson);
@@ -45,11 +40,7 @@ export async function searchCommand(args: string[]): Promise<void> {
             const packages = await manager.packages();
             const pkg = packages.find((p) => p.name === packageFilter);
             if (!pkg) {
-                console.error(`Error: Package '${packageFilter}' not found`);
-                if (process.env.NODE_ENV === "test" || process.env.BUN_TEST) {
-                    throw new Error(`Package '${packageFilter}' not found`);
-                }
-                process.exit(1);
+                throw new Error(`Package '${packageFilter}' not found`);
             }
             filters.package = pkg;
         }

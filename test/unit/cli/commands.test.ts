@@ -3,12 +3,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { isFcmError } from "../../../src";
-import { getConfigFromPackageJson, loadPackageJson, readVersion } from "../../../src/cli/index";
 import { initCommand } from "../../../src/cli/init";
 import { listCommand } from "../../../src/cli/list";
 import { pruneCommand } from "../../../src/cli/prune";
 import { resolveCommand } from "../../../src/cli/resolve";
+import { run } from "../../../src/cli/run";
 import { searchParamCommand } from "../../../src/cli/searchparam";
+import { getConfigFromPackageJson, loadPackageJson, readVersion } from "../../../src/cli/shared";
 import { catchConsole, changeWorkDir, tarOf } from "../../utils";
 
 // The commands of the CLI say what went wrong (FHIR-110, 49): nothing is made up, nothing
@@ -362,9 +363,11 @@ describe("fcm resolve", () => {
             const found = await catchConsole(() => resolveCommand([U, "--fields", "title"]));
             expect(JSON.parse(found.join("\n"))).toEqual({ title: "from the archive" });
 
+            // The command says it by throwing; printing it is for the one who runs the command.
             const absent = await failing(() => resolveCommand([`${U}-absent`]));
             expect(isFcmError(absent.error, "NOT_FOUND")).toBe(true);
-            expect(absent.said).toEqual([`ERROR: Error: Resource not found: ${U}-absent`]);
+            expect((absent.error as Error).message).toBe(`Resource not found: ${U}-absent`);
+            expect(absent.said).toEqual([]);
 
             // The url is there, the file of the resource is broken: an error of its own.
             const [file] = filesNamed(process.cwd(), FILE).filter((at) => at.includes("node_modules"));
@@ -373,6 +376,131 @@ describe("fcm resolve", () => {
             const broken = await failing(() => resolveCommand([U]));
             expect(isFcmError(broken.error, "READ_FAILED")).toBe(true);
             expect(broken.said.join("\n")).not.toContain("not found");
+        });
+    }, 60_000);
+});
+
+// One run of the CLI is `run(args)`: what it prints and the code it ends with. A command never
+// ends the process and never asks whether it runs under a test, so what is checked here is
+// what a user gets.
+describe("fcm: a run, its output and its exit code", () => {
+    const ran = async (args: string[]): Promise<{ code: number | undefined; said: string[] }> => {
+        let code: number | undefined;
+        const said = await catchConsole(async () => {
+            code = await run(args);
+        });
+        return { code, said };
+    };
+
+    test("help and the version end with 0; an unknown command with 1 and one error", async () => {
+        await changeWorkDir(dir(), async () => {
+            for (const args of [[], ["--help"], ["-h"]]) {
+                const help = await ran(args);
+                expect(help.code).toBe(0);
+                expect(help.said.join("\n")).toContain("Usage: fcm <command> [options]");
+                expect(help.said.join("\n")).not.toContain("ERROR");
+            }
+            const own = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "../../../package.json"), "utf-8"));
+            for (const args of [["--version"], ["-v"]]) {
+                expect(await ran(args)).toEqual({ code: 0, said: [own.version] });
+            }
+            expect(await ran(["nope"])).toEqual({
+                code: 1,
+                said: ["ERROR: Error: Unknown command 'nope'\nRun 'fcm --help' for usage information"],
+            });
+        });
+    });
+
+    test("a command that cannot do its work ends with 1 and says why, once", async () => {
+        await changeWorkDir(dir(), async () => {
+            const nothing = "ERROR: Error: No FHIR packages configured\nRun 'fcm init' first to initialize packages";
+            for (const command of ["list", "search", "resolve", "prune"]) {
+                const args = command === "resolve" ? [command, U] : [command];
+                expect(await ran(args)).toEqual({ code: 1, said: [nothing] });
+            }
+            expect(await ran(["init"])).toEqual({
+                code: 1,
+                said: [
+                    "ERROR: Error: No packages specified\nUsage: fcm init [packages...]\nExample: fcm init hl7.fhir.r4.core hl7.fhir.us.core@5.0.1",
+                ],
+            });
+            expect(await ran(["resolve"])).toEqual({
+                code: 1,
+                said: [
+                    "ERROR: Error: Canonical URL required\nUsage: fcm resolve <canonical-url> [--fields field1,field2]\nExample: fcm resolve http://hl7.org/fhir/StructureDefinition/Patient",
+                ],
+            });
+            expect(await ran(["searchparam", "Patient"])).toEqual({
+                code: 1,
+                said: ["ERROR: Error: No package.json found. Run 'fcm init' to initialize a project."],
+            });
+            // Nothing to look up is not an error: the command says how it is used.
+            const usage = await ran(["searchparam"]);
+            expect(usage.code).toBe(0);
+            expect(usage.said.join("\n")).toContain("Usage: fcm searchparam <resourceType> [options]");
+            expect(fs.readdirSync(".")).toEqual([]);
+        });
+    });
+
+    test("what is not there is named: a resource, a package to list, a package to search in", async () => {
+        await changeWorkDir(dir(), async () => {
+            archive("a.tgz");
+            expect((await ran(["init", "./a.tgz"])).code).toBe(0);
+
+            const found = await ran(["resolve", U, "--fields", "title"]);
+            expect(found.code).toBe(0);
+            expect(JSON.parse(found.said.join("\n"))).toEqual({ title: "from the archive" });
+
+            expect(await ran(["resolve", `${U}-absent`])).toEqual({
+                code: 1,
+                said: [`ERROR: Error: Resource not found: ${U}-absent`],
+            });
+            expect(await ran(["list", "absent.pkg"])).toEqual({
+                code: 1,
+                said: ["ERROR: Error: Package 'absent.pkg' not found\nAvailable packages:\n  - cli.pkg"],
+            });
+            expect(await ran(["search", "--package", "absent.pkg"])).toEqual({
+                code: 1,
+                said: ["ERROR: Error: Package 'absent.pkg' not found"],
+            });
+            const listed = await ran(["list", "cli.pkg", "--json"]);
+            expect(listed.code).toBe(0);
+            expect(listed.said.join("\n")).toContain(U);
+        });
+    }, 60_000);
+
+    // The entry itself, as a process: the code and the two streams a shell sees. NODE_ENV is
+    // set both ways — it changes nothing.
+    test("the entry ends the process with the code of the run", async () => {
+        await changeWorkDir(dir(), async () => {
+            const entry = path.join(import.meta.dir, "../../../src/cli/index.ts");
+            const fcm = async (args: string[], nodeEnv: string) => {
+                const child = Bun.spawn([process.execPath, entry, ...args], {
+                    stdout: "pipe",
+                    stderr: "pipe",
+                    env: { ...process.env, NODE_ENV: nodeEnv },
+                });
+                const [out, err, code] = await Promise.all([
+                    new Response(child.stdout).text(),
+                    new Response(child.stderr).text(),
+                    child.exited,
+                ]);
+                return { code, out, err };
+            };
+            const own = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "../../../package.json"), "utf-8"));
+            for (const nodeEnv of ["test", "production"]) {
+                expect(await fcm(["--version"], nodeEnv)).toEqual({ code: 0, out: `${own.version}\n`, err: "" });
+                expect(await fcm(["nope"], nodeEnv)).toEqual({
+                    code: 1,
+                    out: "",
+                    err: "Error: Unknown command 'nope'\nRun 'fcm --help' for usage information\n",
+                });
+                expect(await fcm(["list"], nodeEnv)).toEqual({
+                    code: 1,
+                    out: "",
+                    err: "Error: No FHIR packages configured\nRun 'fcm init' first to initialize packages\n",
+                });
+            }
         });
     }, 60_000);
 });

@@ -4,12 +4,13 @@
 
 import { CanonicalManager } from "../index.js";
 import type { SearchParameter } from "../types/index.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 export async function searchParamCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
 
-    if (options.help || positional.length === 0) {
+    const resourceType = positional[0];
+    if (options.help || !resourceType) {
         console.log(`
 Usage: fcm searchparam <resourceType> [options]
 
@@ -30,11 +31,6 @@ Examples:
         return;
     }
 
-    const resourceType = positional[0];
-    if (!resourceType) {
-        console.error("Error: Resource type is required");
-        process.exit(1);
-    }
     const format = (options.format as string) || "table";
 
     // Load config from package.json

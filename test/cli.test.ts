@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import * as afs from "node:fs";
 import * as Path from "node:path";
-import { parseArgs } from "../src/cli/index";
 import { searchCommand } from "../src/cli/search";
+import { parseArgs } from "../src/cli/shared";
 import { catchConsole, changeWorkDir, writeCacheIndex, writeNpmPackageJson, writePackage } from "./utils";
 
 // Helper to create mock package-lock.json and calculate its hash

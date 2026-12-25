@@ -318,14 +318,14 @@ try {
 
 ## Testing Considerations
 
-### Test Mode Detection
-**Location:** Various CLI files
+### No test mode
+**Location:** [src/cli/run.ts](../src/cli/run.ts)
 
-Commands check for test environment:
+The CLI has no test mode. A command throws, `run(args)` turns the error into one line on stderr
+and the exit code, and only the entry (`src/cli/index.ts`) ends the process — so a test calls a
+command or `run(args)` and sees what a user sees:
 ```typescript
-if (process.env.NODE_ENV === 'test') {
-  throw new Error(message);  // Instead of process.exit()
-}
+expect(await run(["nope"])).toBe(1);
 ```
 
 ### Temporary Directory Usage

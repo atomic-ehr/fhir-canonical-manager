@@ -219,9 +219,9 @@ const createMockPackageLock = (testDir: string): string => {
 ## Test Environment
 
 ### Environment Variables
-- `NODE_ENV=test` - Set automatically by Bun test runner
-- Prevents `process.exit()` calls in CLI commands
-- Enables error throwing for test assertions
+- None is read. The CLI does not look at `NODE_ENV`: its commands throw and `run(args)` returns
+  the exit code, under a test as anywhere else (`test/unit/cli/commands.test.ts`, "a run, its
+  output and its exit code").
 
 ### Temporary Files
 - All test files created in `tmp/` directory

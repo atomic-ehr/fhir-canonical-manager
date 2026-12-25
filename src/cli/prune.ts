@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { CanonicalManager } from "../index.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 /**
  * `fcm prune`: removes from `.fcm/` what the packages of the `fcm` section no longer use — the
@@ -12,12 +12,7 @@ export async function pruneCommand(args: string[]): Promise<void> {
 
     const packageJson = await loadPackageJson();
     if (!packageJson?.fcm?.packages || packageJson.fcm.packages.length === 0) {
-        console.error("Error: No FHIR packages configured");
-        console.error("Run 'fcm init' first to initialize packages");
-        if (process.env.NODE_ENV === "test") {
-            throw new Error("No FHIR packages configured");
-        }
-        process.exit(1);
+        throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
     }
 
     const manager = CanonicalManager(getConfigFromPackageJson(packageJson));

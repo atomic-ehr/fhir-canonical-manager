@@ -290,14 +290,19 @@ Removed 2:
 ### Main Entry Point
 **Location:** [src/cli/index.ts](../src/cli/index.ts)
 
-The main CLI router that:
-1. Parses command-line arguments using `parseArgs()`
-2. Routes to appropriate command handler
-3. Handles global options (--help, --version)
-4. Manages error handling and exit codes
+The entry of the `fcm` command: it calls `run(process.argv.slice(2))` and ends the process with
+the code `run` returned. It is the only place that calls `process.exit`.
+
+### A run
+**Location:** [src/cli/run.ts](../src/cli/run.ts)
+
+`run(args): Promise<number>` is one run of the CLI:
+1. Handles the global options (`--help`, `--version`)
+2. Routes to the command handler
+3. Returns the exit code: `0`, or `1` after printing the error
 
 ### Argument Parser
-**Location:** [src/cli/index.ts:91-156](../src/cli/index.ts#L91-L156)
+**Location:** [src/cli/shared.ts](../src/cli/shared.ts)
 
 The `parseArgs()` function:
 - Separates positional arguments from options
@@ -306,7 +311,7 @@ The `parseArgs()` function:
 - Returns structured `{positional, options}` object
 
 ### Configuration Loading
-**Location:** [src/cli/index.ts:158-184](../src/cli/index.ts#L158-L184)
+**Location:** [src/cli/shared.ts](../src/cli/shared.ts)
 
 Functions for package.json management:
 - `loadPackageJson()` - Reads and parses package.json
@@ -314,30 +319,29 @@ Functions for package.json management:
 
 ### Error Handling
 
-All CLI commands implement consistent error handling:
-1. User-friendly error messages to stderr
-2. Appropriate exit codes (0 for success, 1 for error)
-3. In test mode (`NODE_ENV=test`), throws errors instead of exiting
+A command says what went wrong by throwing; it prints no error and never ends the process.
+`run()` catches the error, prints one `Error: <message>` to stderr and returns `1`:
 
-**Location:** [src/cli/search.ts:18-21](../src/cli/search.ts#L18-L21)
-
-Example:
 ```typescript
-if (!packageJson?.fcm?.packages) {
-  console.error("Error: No FHIR packages configured");
-  console.error("Run 'fcm init' first to initialize packages");
-  if (process.env.NODE_ENV === 'test') {
-    throw new Error("No FHIR packages configured");
-  }
-  process.exit(1);
+if (!packageJson?.fcm?.packages || packageJson.fcm.packages.length === 0) {
+  throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
 }
 ```
 
+| Exit code | When |
+|-----------|------|
+| `0` | The command did its work; `--help`, `--version`, and `fcm searchparam` without a resource type (it prints its usage) |
+| `1` | Anything else: an unknown command, nothing configured, a package or a resource that is not there, a failed install |
+
+Nothing in the CLI asks whether it runs under a test (there is no `NODE_ENV` check): a test
+calls `run(args)` or a command and gets what a user gets.
+
 ## Environment Variables
+
+The CLI reads none. Two are set for the installer the manager starts:
 
 | Variable | Description |
 |----------|-------------|
-| `NODE_ENV` | Set to 'test' to prevent process.exit() in tests |
 | `HOME` | Overridden during Bun package installation to bypass auth |
 | `NPM_CONFIG_USERCONFIG` | Set to /dev/null for Bun to prevent .npmrc loading |
 

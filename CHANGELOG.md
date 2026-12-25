@@ -2,6 +2,16 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
+## Unreleased
+
+- The CLI has no test mode. Its commands asked `NODE_ENV === "test"` (two of them `BUN_TEST` too) in 14
+  places and threw there instead of ending the process, so the tests ran a path no user runs. Now a
+  command throws what went wrong, `run(args)` (`src/cli/run.ts`) prints one `Error: …` and returns the
+  exit code, and only the entry ends the process. What a user sees is the same except: an error is one
+  message (its hint lines follow in it), `fcm searchparam` without a resource type prints its usage,
+  and `fcm resolve` says "Resource not found" only for `NOT_FOUND` — a version that is not loaded
+  (`NO_MATCH`) is printed with its own message, as before.
+
 ## 0.2.1
 
 - A package named by an address (`https://…`) or by a tag of the registry (`name`, `name@latest`) is in

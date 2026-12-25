@@ -1,5 +1,5 @@
 import { CanonicalManager } from "../index.js";
-import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./index.js";
+import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 export async function listCommand(args: string[]): Promise<void> {
     const { positional, options } = parseArgs(args);
@@ -10,12 +10,7 @@ export async function listCommand(args: string[]): Promise<void> {
     // Load config from package.json
     const packageJson = await loadPackageJson();
     if (!packageJson?.fcm?.packages || packageJson.fcm.packages.length === 0) {
-        console.error("Error: No FHIR packages configured");
-        console.error("Run 'fcm init' first to initialize packages");
-        if (process.env.NODE_ENV === "test") {
-            throw new Error("No FHIR packages configured");
-        }
-        process.exit(1);
+        throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
     }
 
     const config = getConfigFromPackageJson(packageJson);
@@ -41,15 +36,13 @@ export async function listCommand(args: string[]): Promise<void> {
             const pkg = packages.find((p) => p.name === packageName);
 
             if (!pkg) {
-                console.error(`Error: Package '${packageName}' not found`);
-                console.error("Available packages:");
-                packages.forEach((p) => {
-                    console.error(`  - ${p.name}`);
-                });
-                if (process.env.NODE_ENV === "test") {
-                    throw new Error(`Package '${packageName}' not found`);
-                }
-                process.exit(1);
+                throw new Error(
+                    [
+                        `Package '${packageName}' not found`,
+                        "Available packages:",
+                        ...packages.map((p) => `  - ${p.name}`),
+                    ].join("\n"),
+                );
             }
 
             let resources = await manager.searchEntries({ package: pkg });
