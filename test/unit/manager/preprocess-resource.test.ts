@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CanonicalManager } from "../../../src";
-import type { PreprocessContext } from "../../../src/types";
+import { createCanonicalManager } from "../../../src";
+import type { Resource } from "../../../src/types";
 
 const TEST_CANONICAL = "http://example.org/fhir/StructureDefinition/TestProfile";
 
-describe("preprocessPackage with kind: resource", () => {
+describe("patches.fhirResource: a resource as it is read", () => {
     const tmpRoot = path.join(process.cwd(), "tmp", "preprocess-resource-tests");
     const workingDir = path.join(tmpRoot, "working-dir");
     const localPackagePath = path.join(tmpRoot, "local-package");
@@ -52,15 +52,11 @@ describe("preprocessPackage with kind: resource", () => {
     });
 
     test("should modify resources returned by read()", async () => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir,
-            preprocessPackage: (ctx: PreprocessContext): PreprocessContext => {
-                if (ctx.kind !== "resource") return ctx;
-                return {
-                    ...ctx,
-                    resource: { ...ctx.resource, description: "Modified description" },
-                };
+            patches: {
+                fhirResource: [(_pkg, resource): Resource => ({ ...resource, description: "Modified description" })],
             },
         });
 
@@ -77,15 +73,11 @@ describe("preprocessPackage with kind: resource", () => {
     });
 
     test("should modify resources returned by search()", async () => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(tmpRoot, "working-dir-search"),
-            preprocessPackage: (ctx: PreprocessContext): PreprocessContext => {
-                if (ctx.kind !== "resource") return ctx;
-                return {
-                    ...ctx,
-                    resource: { ...ctx.resource, description: "Search modified" },
-                };
+            patches: {
+                fhirResource: [(_pkg, resource): Resource => ({ ...resource, description: "Search modified" })],
             },
         });
 
@@ -103,15 +95,11 @@ describe("preprocessPackage with kind: resource", () => {
     });
 
     test("should not modify original file on disk", async () => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(tmpRoot, "working-dir-disk"),
-            preprocessPackage: (ctx: PreprocessContext): PreprocessContext => {
-                if (ctx.kind !== "resource") return ctx;
-                return {
-                    ...ctx,
-                    resource: { ...ctx.resource, description: "Disk test modified" },
-                };
+            patches: {
+                fhirResource: [(_pkg, resource): Resource => ({ ...resource, description: "Disk test modified" })],
             },
         });
 
@@ -134,13 +122,16 @@ describe("preprocessPackage with kind: resource", () => {
     test("should receive correct package info in context", async () => {
         let receivedPackage: { name: string; version: string } | undefined;
 
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(tmpRoot, "working-dir-pkg"),
-            preprocessPackage: (ctx: PreprocessContext): PreprocessContext => {
-                if (ctx.kind !== "resource") return ctx;
-                receivedPackage = ctx.package;
-                return ctx;
+            patches: {
+                fhirResource: [
+                    (pkg) => {
+                        receivedPackage = pkg;
+                        return undefined;
+                    },
+                ],
             },
         });
 
@@ -156,22 +147,19 @@ describe("preprocessPackage with kind: resource", () => {
         await manager.destroy();
     });
 
-    test("should handle both package and resource kinds in one hook", async () => {
-        const manager = CanonicalManager({
+    test("a packageJson handler and a fhirResource handler work together", async () => {
+        const seen: string[] = [];
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(tmpRoot, "working-dir-both"),
-            preprocessPackage: (ctx: PreprocessContext): PreprocessContext => {
-                if (ctx.kind === "package") {
-                    // Pass through package preprocessing unchanged
-                    return ctx;
-                }
-                if (ctx.kind === "resource") {
-                    return {
-                        ...ctx,
-                        resource: { ...ctx.resource, description: "Both kinds work" },
-                    };
-                }
-                return ctx;
+            patches: {
+                packageJson: [
+                    (pkg) => {
+                        seen.push(pkg.name);
+                        return undefined;
+                    },
+                ],
+                fhirResource: [(_pkg, resource): Resource => ({ ...resource, description: "Both phases work" })],
             },
         });
 
@@ -183,7 +171,8 @@ describe("preprocessPackage with kind: resource", () => {
         await manager.init();
 
         const resource = await manager.resolve(TEST_CANONICAL);
-        expect(resource.description).toBe("Both kinds work");
+        expect(resource.description).toBe("Both phases work");
+        expect(seen).toContain("test.package");
         await manager.destroy();
     });
 });

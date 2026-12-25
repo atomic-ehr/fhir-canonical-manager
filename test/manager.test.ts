@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { CanonicalManager } from "../src";
+import { createCanonicalManager } from "../src";
 import type {
     CanonicalManager as ICanonicalManager,
     IndexEntry,
@@ -22,7 +22,7 @@ describe("CanonicalManager", () => {
         // Clean up test directory
         await fs.rm(testWorkingDir, { recursive: true, force: true }).catch(() => {});
 
-        manager = CanonicalManager({
+        manager = createCanonicalManager({
             packages: ["hl7.fhir.r4.core@4.0.1"],
             workingDir: testWorkingDir,
             registry: "https://fs.get-ig.org/pkgs/",
@@ -55,7 +55,7 @@ describe("CanonicalManager", () => {
     });
 
     test("should throw when not initialized", async () => {
-        const uninitializedManager = CanonicalManager({
+        const uninitializedManager = createCanonicalManager({
             packages: ["hl7.fhir.r4.core@4.0.1"],
             workingDir: "./tmp/uninitialized",
         });
@@ -619,7 +619,7 @@ describe("CanonicalManager", () => {
         await manager.getSearchParametersForResource("Patient");
 
         // Create a new manager with same working directory
-        const manager2 = CanonicalManager({
+        const manager2 = createCanonicalManager({
             packages: ["hl7.fhir.r4.core@4.0.1"],
             workingDir: testWorkingDir,
             registry: "https://fs.get-ig.org/pkgs/",

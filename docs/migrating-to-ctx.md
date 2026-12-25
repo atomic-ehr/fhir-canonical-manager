@@ -9,10 +9,10 @@ fhirpath). Every "now" example here is compiled by `bunx tsc --noEmit`
 ## The shape now
 
 ```ts
-import { CanonicalManager, createCache } from "@atomic-ehr/fhir-canonical-manager";
+import { createCanonicalManager, createCache } from "@atomic-ehr/fhir-canonical-manager";
 
 const cache = createCache(); // the one the application shares with fhirschema
-const fcm = CanonicalManager({
+const fcm = createCanonicalManager({
   packages: ["hl7.fhir.r4.core@4.0.1", "hl7.fhir.us.core@6.1.0"],
   workingDir: ".fcm",
   cache,
@@ -53,6 +53,10 @@ Three rules the rest follows from:
 | a manager written by hand, again | add `prune(): Promise<string[]>` — `async () => []` when it keeps nothing on disk; `createResolver` has it | 0.2.0 |
 | removed old cache folders by hand | `await fcm.prune()` (`fcm prune`): removes what the manager does not name and returns the paths | 0.2.0 |
 | `resolveMissing` that brought in `hl7.fhir.r<N>.examples`, `.corexml` or `.search` for a url of the core | name the package in `packages`, or set `resolveMissing.allowCore: true`; without it every package named `hl7.fhir.r<N>[b].<part>` is held back and the url is `NOT_FOUND` | 0.3.0 |
+| `import { CanonicalManager }` used as a function: `CanonicalManager(config)` | `createCanonicalManager(config)`; `CanonicalManager` is the type of what it returns | 0.4.0 |
+| `ReferenceManager()` as a function; the types `TCanonicalManager`, `ReferenceManagerType` | `createReferenceManager()`; the types are `CanonicalManager` and `ReferenceManager` | 0.4.0 |
+| `preprocessPackage: (ctx) => …` | `patches: { packageJson: [(pkg, packageJson) => …], fhirResource: [(pkg, resource) => …] }` — a handler returns the changed value, or `undefined` to leave it; the option is `INVALID_CONFIG` now | 0.4.0 |
+| `ignorePackageIndex: true` / `false` | `packageIndex: "regenerate"` / `"use"`; the option is `INVALID_CONFIG` now | 0.4.0 |
 | `packageManager: "npm"` and a token for the registry in `~/.npmrc` | put the token in the address: `registry: "https://user:token@host/…"`; the installer no longer reads the user's `~/.npmrc` or `~/.bunfig.toml` | 0.4.0 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
 | removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
@@ -106,7 +110,7 @@ await fcm.resolveEntry(url, { version: "4.0.1" });                              
 To fail instead of choosing:
 
 ```ts
-CanonicalManager({
+createCanonicalManager({
   packages,
   workingDir: ".fcm",
   choice: { outsideContext: "error", several: "errorIfDifferent" },
@@ -198,6 +202,7 @@ see its `docs/migrating-to-ctx.md`).
 - [ ] Questions about a url several packages hold give `sourceContext` or `version`, or `Config.choice` is set.
 - [ ] Package references are `name`, `name@version`, an address or a path.
 - [ ] A manager written by hand has `revision()`.
+- [ ] The manager is made with `createCanonicalManager(config)`; `preprocessPackage` and `ignorePackageIndex` are gone from the options.
 - [ ] With `resolveMissing`, the packages of the FHIR specification are in `packages` (or `allowCore: true` is set).
 - [ ] Anything kept over the manager's answers is keyed by `revision()`.
 - [ ] `workingDir` is a folder of its own; `.fcm/` is in `.gitignore`.

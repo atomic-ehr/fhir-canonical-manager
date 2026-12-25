@@ -2,7 +2,7 @@
  * Search parameters command - displays search parameters for a resource type
  */
 
-import { CanonicalManager } from "../index.js";
+import { createCanonicalManager } from "../index.js";
 import type { SearchParameter } from "../types/index.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
@@ -40,7 +40,7 @@ Examples:
     }
 
     const config = getConfigFromPackageJson(packageJson);
-    const manager = CanonicalManager(config);
+    const manager = createCanonicalManager(config);
 
     await manager.init();
 

@@ -32,10 +32,10 @@ npm install @atomic-ehr/fhir-canonical-manager
 ## Quick Start
 
 ```typescript
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 
 // Create and initialize the manager
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ["hl7.fhir.r4.core"],
     workingDir: "tmp/fhir",
     registry: "https://fs.get-ig.org/pkgs/" // optional, default registry
@@ -316,7 +316,7 @@ Resources are identified by:
 
 ## API Reference
 
-### `CanonicalManager(config)`
+### `createCanonicalManager(config)`
 
 Creates a new instance of the canonical manager.
 
@@ -330,10 +330,6 @@ interface Config {
   packageIndex?: PackageIndexMode;  // How to treat shipped .index.json files (default "use")
   choice?: ChoiceConfig;            // A url outside its context, or with several answers: answer or fail (see "Which entry answers")
   cache?: Cache;                    // Where what can be computed again is kept: createCache(), shared with other libraries (docs/cache.md)
-  /** @deprecated use `patches` — equivalent to package/resource handlers */
-  preprocessPackage?: (ctx: PreprocessContext) => PreprocessContext;
-  /** @deprecated use `packageIndex` */
-  ignorePackageIndex?: boolean;
   resolveMissing?: ResolveMissingConfig; // Off by default — see "Finding what is not installed"
   skipLocalDependencyInstall?: boolean; // Local packages: do not install their dependencies (was the env FCM_SKIP_LOCAL_DEP_INSTALL)
 }
@@ -341,7 +337,7 @@ interface Config {
 
 Example:
 ```typescript
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: [
         "hl7.fhir.r4.core",
         "hl7.fhir.us.core@5.0.1"
@@ -382,8 +378,8 @@ depends on which package is reached first. A record is read while the lock file 
 folder is not what the record describes, and the index is built again. Packages are indexed in the order of
 their names, not in the order the disk lists them.
 
-`ignorePackageIndex` is a deprecated alias (`true` → `"regenerate"`, `false` → `"use"`);
-setting both it and `packageIndex` throws.
+A mode that is not one of the three is `INVALID_CONFIG` when the manager is made. Left out it is
+`DEFAULT_PACKAGE_INDEX` (`"use"`).
 
 #### `patches` — composable transforms and exclusions
 
@@ -392,8 +388,7 @@ keyed by the value each handler transforms — `packageJson`, `indexEntry`, and 
 Each handler receives its package id, that value, and a diagnostics sink, and returns a
 transformed value or `undefined` to no-op; the handlers in a phase run left-to-right. The
 `indexEntry` handlers may also return `null` to **drop** the canonical (it never enters the
-index). Provide only the phases you need; the deprecated `preprocessPackage` is appended
-after your packageJson/fhirResource handlers.
+index). Provide only the phases you need.
 
 ```typescript
 import type { PackagePatch } from "@atomic-ehr/fhir-canonical-manager";
@@ -416,10 +411,10 @@ The bundled patch helpers are exported from the `@atomic-ehr/fhir-canonical-mana
 For example, `excludeCanonical` dropping a canonical (e.g. an R4 extension that references an R5-only type):
 
 ```typescript
-import { CanonicalManager } from "@atomic-ehr/fhir-canonical-manager";
+import { createCanonicalManager } from "@atomic-ehr/fhir-canonical-manager";
 import { excludeCanonical } from "@atomic-ehr/fhir-canonical-manager/patch";
 
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ["hl7.fhir.uv.extensions.r4"],
     workingDir: "./fhir-packages",
     patches: {
@@ -446,7 +441,7 @@ const manager = CanonicalManager({
 const report = manager.report(); // ReportEntry[]
 //   { kind: "index-recovery"; package; reason; recovered }
 //   | { kind: "exclusion"; package; url; reason }
-//   | { kind: "deprecation"; message }
+//   | { kind: "deprecation"; message }                     // a note of a patch handler; the manager says none
 //   | { kind: "fetched"; url; package; from: "catalog" }   // resolveMissing
 //   | { kind: "fetch-failed"; url; package?; reason }       // resolveMissing: catalog, download or install failed
 //   | { kind: "skipped"; file; reason }                     // a resource file of a package that could not be read
@@ -454,8 +449,8 @@ const report = manager.report(); // ReportEntry[]
 //   | { kind: "same-version"; url; version?; packages; chosen? }      // one version of a url in several packages
 ```
 
-Returns a record of every defect-handling action taken (index recoveries, exclusions,
-deprecation notices), so downstream tools can explain why a canonical is missing or changed.
+Returns a record of every defect-handling action taken (index recoveries, exclusions, what a
+patch handler said), so downstream tools can explain why a canonical is missing or changed.
 
 > **Cached-run caveat:** `exclusion` entries are recorded on every run, cached or not, because
 > the `indexEntry` phase runs on every load. `index-recovery` entries are only produced while
@@ -471,7 +466,7 @@ package manager, with its dependencies) and looks again. Nothing goes to the net
 this option is given.
 
 ```typescript
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ["hl7.fhir.r4.core@4.0.1"],
     workingDir: "./fhir-packages",
     resolveMissing: {
@@ -627,7 +622,7 @@ that is there only as a dependency comes after them; for a manager in memory —
 What the guidance does not decide is a setting, `choice`. The defaults answer and say so:
 
 ```typescript
-CanonicalManager({
+createCanonicalManager({
     packages: [...],
     workingDir: "...",
     choice: {
@@ -987,7 +982,7 @@ const manager = createMemoryManager([myProfile, myExtension]);
 
 ### Resources in memory beside the installed packages: `resources`
 
-`CanonicalManager({ packages, workingDir, resources })` keeps `resources` (a list or a `Map`, as
+`createCanonicalManager({ packages, workingDir, resources })` keeps `resources` (a list or a `Map`, as
 above) in memory as the package `#memory@0`, looked in first: a url they have is answered
 from them; a url they do not have — or a question that names another package, or a version
 they do not hold — goes on to the installed packages. An error of the installed packages is
@@ -998,7 +993,7 @@ reference-id space of its own, so layers never mix up their resources. The same 
 manager: `withMemoryResources(manager, resources)`.
 
 ```typescript
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ['hl7.fhir.r4.core@4.0.1'],
     workingDir: '.fhir',
     resources: [myProfile],            // or new Map([[myProfile.url, myProfile]])
@@ -1026,7 +1021,7 @@ functions — where a url is, and the resource behind it (plus, if you want it s
 see `revision()`):
 
 ```typescript
-import { CanonicalManager, createResolver, FcmError } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager, createResolver, FcmError } from '@atomic-ehr/fhir-canonical-manager';
 
 const fshProject = createResolver({
     resolveEntry: async (url) => {
@@ -1042,7 +1037,7 @@ const fshProject = createResolver({
     },
 });
 
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ['hl7.fhir.r4.core@4.0.1'],
     workingDir: '.fhir',
     resolvers: [fshProject],
@@ -1063,7 +1058,7 @@ their definitions: the Java validator builds them from the path tables of the pa
 is a resolver for `resolvers`: a url it answers is an ordinary StructureDefinition of an extension.
 
 ```typescript
-import { CanonicalManager, createXverResolver, xverTargetTypesOf } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager, createXverResolver, xverTargetTypesOf } from '@atomic-ehr/fhir-canonical-manager';
 
 let manager: ReturnType<typeof CanonicalManager>;
 const xver = createXverResolver({
@@ -1072,7 +1067,7 @@ const xver = createXverResolver({
     fhirVersion: '4.0.1',                           // the version of the definitions it builds
     targetTypes: xverTargetTypesOf(() => manager),  // which names are types / resources in 4.0.1
 });
-manager = CanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', resolvers: [xver] });
+manager = createCanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', resolvers: [xver] });
 await manager.init();
 ```
 
@@ -1277,7 +1272,7 @@ The cache is stored as a JSON file with the following structure:
 ### Working with Multiple Packages
 
 ```typescript
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: [
         "hl7.fhir.r4.core",
         "hl7.fhir.us.core@5.0.1",
@@ -1302,14 +1297,14 @@ const usCoreProfiles = await manager.search({
 
 ```typescript
 // Use the default FHIR package registry
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ["hl7.fhir.r4.core"],
     workingDir: "./fhir-packages",
     registry: "https://fs.get-ig.org/pkgs/"
 });
 
 // Use a custom NPM registry
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
     packages: ["hl7.fhir.r4.core"],
     workingDir: "./fhir-packages",
     registry: "https://my-private-registry.com"

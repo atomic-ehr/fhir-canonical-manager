@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 import { excludeCanonical } from "../../../src/patches";
 
 describe("CM-level exclusion", () => {
@@ -48,7 +48,7 @@ describe("CM-level exclusion", () => {
     test("an excluded canonical is absent from the index and reported", async () => {
         const pkgPath = await writeTestPackage();
 
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(root, "wd"),
             patches: { indexEntry: [excludeCanonical({ url: "http://ex/Bad", reason: "cross-version type" })] },
@@ -73,7 +73,7 @@ describe("CM-level exclusion", () => {
         const workingDir = path.join(root, "wd");
 
         const mkManager = (exclude: boolean) =>
-            CanonicalManager({
+            createCanonicalManager({
                 packages: [],
                 workingDir,
                 patches: exclude
@@ -123,7 +123,7 @@ describe("CM-level exclusion", () => {
             JSON.stringify({ resourceType: "StructureDefinition", id: "o", url: "http://ex/Other" }),
         );
 
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: path.join(root, "wd"),
             patches: { indexEntry: [excludeCanonical({ url: "http://ex/Bad", reason: "cross-version type" })] },
@@ -142,7 +142,7 @@ describe("CM-level exclusion", () => {
         const pkgPath = await writeTestPackage();
         const workingDir = path.join(root, "wd");
 
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir,
             patches: { indexEntry: [excludeCanonical({ url: "http://ex/Bad", reason: "cross-version type" })] },

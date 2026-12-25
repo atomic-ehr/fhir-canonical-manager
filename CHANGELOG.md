@@ -4,6 +4,19 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
 
 ## Unreleased
 
+- **Breaking: what was deprecated is removed.** `CanonicalManager` and `ReferenceManager` are no
+  longer functions: the manager is made with `createCanonicalManager(config)`, the reference
+  manager with `createReferenceManager()`, and the two names are the types of what these return
+  (`TCanonicalManager` and `ReferenceManagerType` are gone with them). The options
+  `preprocessPackage` and `ignorePackageIndex` are gone: give `patches` (`packageJson` and
+  `fhirResource` handlers) and `packageIndex` (`"regenerate"` where it was `true`, `"use"` where
+  it was `false`). A manager given one of the two fails with `INVALID_CONFIG` and says what to
+  give instead — an option of JavaScript code is not dropped without a word. The type
+  `PreprocessContext` is gone. A `packageIndex` that is not `"use"`, `"recover"` or
+  `"regenerate"` is `INVALID_CONFIG` when the manager is made (it was taken as `"use"` with a
+  shipped index and as `"regenerate"` without one); left out it is the exported
+  `DEFAULT_PACKAGE_INDEX`. The manager prints nothing about its options any more.
+
 - **Breaking for a setup that relied on it: npm no longer reads the user's `~/.npmrc`.** The
   installer (`bun add` / `npm add`) was started through a shell from one string, and only bun was
   kept from the user's configuration. With `packageManager: "npm"` every request to the registry

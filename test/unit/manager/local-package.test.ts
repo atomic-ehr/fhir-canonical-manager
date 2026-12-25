@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 
 const LOCAL_CANONICAL = "http://example.org/fhir/StructureDefinition/LocalTestProfile";
 
@@ -92,7 +92,7 @@ describe("CanonicalManager local package integration", () => {
     });
 
     test("installs, caches, and reloads local packages", async () => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir,
         });
@@ -125,7 +125,7 @@ describe("CanonicalManager local package integration", () => {
         const changeWorkingDir = path.join(tmpRoot, "working-dir-change");
         await fs.rm(changeWorkingDir, { recursive: true, force: true }).catch(() => {});
 
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: changeWorkingDir,
         });
@@ -151,7 +151,7 @@ describe("CanonicalManager local package integration", () => {
     });
 
     test("rebuilds during init when local resources change", async () => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir,
         });
@@ -178,7 +178,7 @@ describe("CanonicalManager local package integration", () => {
 
     test("rebuilds during init when multiple local packages change", async () => {
         await fs.rm(multiWorkingDir, { recursive: true, force: true }).catch(() => {});
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: multiWorkingDir,
         });
@@ -215,7 +215,7 @@ describe("CanonicalManager local package integration", () => {
     test(
         "packageRefToPackageMeta includes local package dependencies",
         async () => {
-            const manager = CanonicalManager({
+            const manager = createCanonicalManager({
                 packages: [],
                 workingDir: path.join(tmpRoot, "deps-mapping"),
             });

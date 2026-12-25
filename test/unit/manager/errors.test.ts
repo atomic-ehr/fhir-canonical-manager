@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CanonicalManager, FcmError, isFcmError, isNotFound } from "../../../src";
+import { createCanonicalManager, FcmError, isFcmError, isNotFound } from "../../../src";
 
 const caught = async (p: Promise<unknown>): Promise<unknown> => {
     try {
@@ -52,25 +52,15 @@ describe("errors carry a stable code", () => {
     });
 
     test("a method before init(): NOT_INITIALIZED", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: path.join(tmpRoot, "wd-0") });
+        const m = createCanonicalManager({ packages: [], workingDir: path.join(tmpRoot, "wd-0") });
         const e = await caught(m.packages());
         expect(e).toBeInstanceOf(FcmError);
         expect((e as FcmError).code).toBe("NOT_INITIALIZED");
         expect((e as FcmError).message).toBe("CanonicalManager not initialized. Call init() first.");
     });
 
-    test("both packageIndex and ignorePackageIndex: INVALID_CONFIG", async () => {
-        const m = CanonicalManager({
-            packages: [],
-            workingDir: path.join(tmpRoot, "wd-1"),
-            packageIndex: "use",
-            ignorePackageIndex: true,
-        });
-        expect(isFcmError(await caught(m.init()), "INVALID_CONFIG")).toBe(true);
-    });
-
     describe("on an initialized manager", () => {
-        const m = CanonicalManager({ packages: [], workingDir: path.join(tmpRoot, "wd-2") });
+        const m = createCanonicalManager({ packages: [], workingDir: path.join(tmpRoot, "wd-2") });
         beforeAll(async () => {
             await m.init();
             await m.addLocalPackage({ name: "coded.pkg", version: "1.0.0", path: localPath });
@@ -163,10 +153,10 @@ describe("errors carry a stable code", () => {
     test("a list of packages or a dependency with such a name: an error before anything is installed", async () => {
         const workingDir = path.join(tmpRoot, "bad-refs");
         for (const ref of ["some.pkg@", "some.pkg#1.0.0"]) {
-            const listed = CanonicalManager({ packages: [ref], workingDir });
+            const listed = createCanonicalManager({ packages: [ref], workingDir });
             expect(isFcmError(await caught(listed.init()), "INVALID_PACKAGE_REF")).toBe(true);
 
-            const ready = CanonicalManager({ packages: [], workingDir });
+            const ready = createCanonicalManager({ packages: [], workingDir });
             await ready.init();
             const revision = ready.revision();
             expect(isFcmError(await caught(ready.addPackages(ref)), "INVALID_PACKAGE_REF")).toBe(true);

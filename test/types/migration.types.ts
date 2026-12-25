@@ -3,10 +3,10 @@
 
 import { type Canonicals, system } from "@atomic-ehr/core";
 import {
-    CanonicalManager,
     chainManagers,
     closeCanonicals,
     createCache,
+    createCanonicalManager,
     createMemoryManager,
     createResolver,
     FcmError,
@@ -24,7 +24,7 @@ declare const kept: Map<string, IndexEntry>;
 
 export async function theShapeNow(): Promise<void> {
     const cache = createCache(); // the one the application shares with fhirschema
-    const fcm = CanonicalManager({
+    const fcm = createCanonicalManager({
         packages: ["hl7.fhir.r4.core@4.0.1", "hl7.fhir.us.core@6.1.0"],
         workingDir: ".fcm",
         cache,
@@ -59,7 +59,7 @@ export async function aMissIsACode(fcm: Canonicals): Promise<IndexEntry | undefi
 }
 
 export function severalAnswers() {
-    return CanonicalManager({
+    return createCanonicalManager({
         packages: ["hl7.fhir.r4.core@4.0.1"],
         workingDir: ".fcm",
         choice: { outsideContext: "error", several: "errorIfDifferent" },
@@ -87,7 +87,7 @@ export function aManagerOfYourOwn() {
     return { fcm: chainManagers(createMemoryManager(structureDefinitions), mine), changed };
 }
 
-export async function keptUnderTheRevision(fcm: ReturnType<typeof CanonicalManager>): Promise<IndexEntry> {
+export async function keptUnderTheRevision(fcm: ReturnType<typeof createCanonicalManager>): Promise<IndexEntry> {
     const asked = fcm.revision();
     const key = `${asked}:${url}`;
     const known = kept.get(key);

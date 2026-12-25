@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
-    CanonicalManager,
     chainManagers,
+    createCanonicalManager,
     createMemoryManager,
     createResolver,
     createXverResolver,
@@ -44,7 +44,7 @@ describe("revision(): a number that grows when the answers may have changed", ()
     });
 
     test("the manager of installed packages: grows on init, a package added, destroy, flushCache — never on a question", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         const seen: number[] = [m.revision()];
         const step = () => {
             seen.push(m.revision());
@@ -98,8 +98,8 @@ describe("revision(): a number that grows when the answers may have changed", ()
     });
 
     test("two managers count apart", async () => {
-        const a = CanonicalManager({ packages: [], workingDir: dir() });
-        const b = CanonicalManager({ packages: [], workingDir: dir() });
+        const a = createCanonicalManager({ packages: [], workingDir: dir() });
+        const b = createCanonicalManager({ packages: [], workingDir: dir() });
         await a.init();
         const before = b.revision();
         await a.destroy();
@@ -152,7 +152,7 @@ describe("revision(): a number that grows when the answers may have changed", ()
             },
             revision: () => own,
         });
-        const disk = CanonicalManager({ packages: [], workingDir: dir() });
+        const disk = createCanonicalManager({ packages: [], workingDir: dir() });
         const chain = chainManagers(createMemoryManager([sd(PROFILE)]), resolver, disk);
         const start = chain.revision();
         await chain.init();
@@ -187,7 +187,7 @@ describe("revision(): a number that grows when the answers may have changed", ()
     });
 
     test("Config.resources and Config.resolvers: the manager given back counts through the chain", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), resources: [sd(PROFILE)] });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), resources: [sd(PROFILE)] });
         await m.init();
         const ready = m.revision();
         await m.addLocalPackage({

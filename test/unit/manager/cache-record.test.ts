@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 import type { Config } from "../../../src/types";
 
 // The record kept on disk (FHIR-110): which settings make another record, and when a record
@@ -47,7 +47,7 @@ describe("the record on disk", () => {
 
     const records = (workingDir: string): string[] => readdirSync(workingDir).filter((f) => /^[0-9a-f]{64}$/.test(f));
     const built = async (workingDir: string, config: Partial<Config> = {}) => {
-        const m = CanonicalManager({ packages: [], workingDir, ...config });
+        const m = createCanonicalManager({ packages: [], workingDir, ...config });
         await m.init();
         await m.addLocalPackage({ name: "record.a", version: "1.0.0", path: folder });
         return m;
@@ -115,7 +115,7 @@ describe("the record on disk", () => {
     test("the dependencies of a local package are in the key in the order they are installed in", async () => {
         const workingDir = dir();
         const withDependencies = async (dependencies: string[]) => {
-            const m = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+            const m = createCanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
             await m.init();
             await m.addLocalPackage({ name: "record.a", version: "1.0.0", path: folder, dependencies });
             await m.destroy();
@@ -131,7 +131,7 @@ describe("the record on disk", () => {
         for (const registry of ["", "   "]) {
             let error: unknown;
             try {
-                CanonicalManager({ packages: [], workingDir: dir(), registry });
+                createCanonicalManager({ packages: [], workingDir: dir(), registry });
             } catch (e) {
                 error = e;
             }
@@ -140,7 +140,7 @@ describe("the record on disk", () => {
     });
 
     test("a registry that is not a url is an error of the configuration", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), registry: "not a url" });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), registry: "not a url" });
         await expect(m.init()).rejects.toMatchObject({ code: "INVALID_CONFIG" });
     });
 

@@ -4,8 +4,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
-    CanonicalManager,
     chainManagers,
+    createCanonicalManager,
     createMemoryManager,
     createResolver,
     createXverResolver,
@@ -83,7 +83,7 @@ describe("prune()", () => {
 
     test("the records of earlier package lists are removed, the one in place stays, and it says which", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("rec-a", A) });
         await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: await folder("rec-b", B) });
@@ -127,7 +127,7 @@ describe("prune()", () => {
         // Nothing left to remove.
         expect(await m.prune()).toEqual([]);
         // A manager made anew over the directory finds the record and installs nothing.
-        const again = CanonicalManager({ packages: [], workingDir: wd });
+        const again = createCanonicalManager({ packages: [], workingDir: wd });
         await again.init();
         await again.addLocalPackage({ name: "prune.a", version: "1.0.0", path: path.join(tmpRoot, "rec-a") });
         await again.addLocalPackage({ name: "prune.b", version: "1.0.0", path: path.join(tmpRoot, "rec-b") });
@@ -136,7 +136,7 @@ describe("prune()", () => {
 
     test("a copy of a local folder that was replaced is removed, the one of the list stays", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("loc-a", A, "first") });
         const first = inside(wd, "locals");
@@ -158,7 +158,7 @@ describe("prune()", () => {
 
     test("a copy of an archive that was replaced is removed, the one of the list stays and the next build uses it", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         const at = await archive("arc-a.tgz", "prune.a", A, "first");
         await m.addTgzPackage({ archivePath: at });
@@ -219,7 +219,7 @@ describe("prune()", () => {
                 ? new Response(bytes, { status: 200 })
                 : new Response("no", { status: 404 });
         }) as typeof globalThis.fetch;
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog, fhirVersion: "4.0.1", fetch: fakeFetch },
@@ -241,7 +241,7 @@ describe("prune()", () => {
 
     test("what is not the cache's stays: other files and folders of the directory", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("own-a", A) });
         await fs.writeFile(path.join(wd, "notes.txt"), "mine");
@@ -274,7 +274,7 @@ describe("prune()", () => {
         await fs.mkdir(path.join(wd, "locals", "min"));
         await fs.mkdir(path.join(wd, "resolve-missing", "cust"));
 
-        const m = CanonicalManager({ packages: [tgz], workingDir: wd });
+        const m = createCanonicalManager({ packages: [tgz], workingDir: wd });
         await m.init();
         await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
 
@@ -312,7 +312,7 @@ describe("prune()", () => {
             await fs.symlink(path.join(real, "resolve-missing", "mine.tgz"), tgz, "file");
             await fs.mkdir(path.join(real, "locals", "stray"));
 
-            const m = CanonicalManager({ packages: [], workingDir: wd });
+            const m = createCanonicalManager({ packages: [], workingDir: wd });
             await m.init();
             await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
             await m.addTgzPackage({ archivePath: tgz });
@@ -351,7 +351,7 @@ describe("prune()", () => {
             await fs.symlink("loop-a", path.join(wd, "locals", "loop-b"));
             await fs.symlink("nowhere", path.join(wd, "locals", "dangling"));
 
-            const m = CanonicalManager({ packages: [], workingDir: wd });
+            const m = createCanonicalManager({ packages: [], workingDir: wd });
             await m.init();
             await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
             await m.addTgzPackage({ archivePath: tgz });
@@ -397,7 +397,7 @@ describe("prune()", () => {
             const other = path.join(wd, "other");
             await fs.symlink("locals/jump/../pkg", other, "dir");
 
-            const m = CanonicalManager({ packages: [], workingDir: wd });
+            const m = createCanonicalManager({ packages: [], workingDir: wd });
             await m.init();
             await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: source });
             await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: other });
@@ -427,7 +427,7 @@ describe("prune()", () => {
         async () => {
             for (const turn of ["a circle", "into itself"]) {
                 const wd = dir();
-                const m = CanonicalManager({ packages: [], workingDir: wd });
+                const m = createCanonicalManager({ packages: [], workingDir: wd });
                 await m.init();
                 const source = path.join(wd, "locals", "round");
                 await fs.cp(await folder(`round-${n}`, A), source, { recursive: true });
@@ -473,7 +473,7 @@ describe("prune()", () => {
             await fs.symlink(path.join(elsewhere, "README.md"), path.join(wd, "README.md"), "file");
 
             // A manager that keeps no copy of its own there: its list is empty.
-            const m = CanonicalManager({ packages: [], workingDir: wd });
+            const m = createCanonicalManager({ packages: [], workingDir: wd });
             await m.init();
 
             expect(await m.prune()).toEqual([]);
@@ -490,7 +490,7 @@ describe("prune()", () => {
         const cwd = process.cwd();
         process.chdir(base);
         try {
-            const m = CanonicalManager({ packages: [], workingDir: "rel" });
+            const m = createCanonicalManager({ packages: [], workingDir: "rel" });
             await m.init();
             await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("rel-a", A) });
             expect(records(path.join(base, "rel"))).toHaveLength(2);
@@ -515,7 +515,7 @@ describe("prune()", () => {
 
     test("the README: only the lines the manager wrote for a record go with it, and a record already gone is forgotten", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("readme-a", A) });
         await m.addLocalPackage({ name: "prune.b", version: "1.0.0", path: await folder("readme-b", B) });
@@ -546,12 +546,12 @@ describe("prune()", () => {
 
     test("a manager that is not initialized has nothing to name: NOT_INITIALIZED, and nothing is removed", async () => {
         const wd = dir();
-        const first = CanonicalManager({ packages: [], workingDir: wd });
+        const first = createCanonicalManager({ packages: [], workingDir: wd });
         await first.init();
         await first.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("ni-a", A) });
         const before = records(wd);
 
-        const fresh = CanonicalManager({ packages: [], workingDir: wd });
+        const fresh = createCanonicalManager({ packages: [], workingDir: wd });
         expect(isFcmError(await caught(fresh.prune()), "NOT_INITIALIZED")).toBe(true);
         await first.destroy();
         expect(isFcmError(await caught(first.prune()), "NOT_INITIALIZED")).toBe(true);
@@ -561,7 +561,7 @@ describe("prune()", () => {
 
     test("it waits for the change before it: the record of a package being added is not removed", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         const at = await folder("queue-a", A);
         const adding = m.addLocalPackage({ name: "prune.a", version: "1.0.0", path: at });
@@ -571,7 +571,7 @@ describe("prune()", () => {
         expect(removed).toHaveLength(1);
         expect(records(wd)).toHaveLength(1);
         expect((await m.resolve(A)).url).toBe(A);
-        const reader = CanonicalManager({ packages: [], workingDir: wd });
+        const reader = createCanonicalManager({ packages: [], workingDir: wd });
         await reader.init();
         await reader.addLocalPackage({ name: "prune.a", version: "1.0.0", path: at });
         expect(records(wd)).toHaveLength(2);
@@ -579,8 +579,8 @@ describe("prune()", () => {
 
     test("two managers over one directory: the other one loses its record, and builds it again when asked to", async () => {
         const wd = dir();
-        const one = CanonicalManager({ packages: [], workingDir: wd });
-        const other = CanonicalManager({ packages: [], workingDir: wd });
+        const one = createCanonicalManager({ packages: [], workingDir: wd });
+        const other = createCanonicalManager({ packages: [], workingDir: wd });
         await one.init();
         await other.init();
         await one.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("two-a", A) });
@@ -603,7 +603,7 @@ describe("prune()", () => {
 
     test("the directory is gone: nothing to remove", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await fs.rm(wd, { recursive: true, force: true });
         expect(await m.prune()).toEqual([]);
@@ -613,7 +613,7 @@ describe("prune()", () => {
         "what cannot be removed is an error that names it: CACHE_FAILED",
         async () => {
             const wd = dir();
-            const m = CanonicalManager({ packages: [], workingDir: wd });
+            const m = createCanonicalManager({ packages: [], workingDir: wd });
             await m.init();
             await m.addTgzPackage({ archivePath: await archive("fail-a.tgz", "prune.a", A) });
             const stray = path.join(wd, "archives", "stray.tgz");
@@ -652,7 +652,7 @@ describe("prune()", () => {
         expect(await xver.prune()).toEqual([]);
 
         const wd = dir();
-        const disk = CanonicalManager({ packages: [], workingDir: wd });
+        const disk = createCanonicalManager({ packages: [], workingDir: wd });
         const chain = chainManagers(memory, disk);
         await chain.init();
         await disk.addLocalPackage({ name: "prune.a", version: "1.0.0", path: await folder("chain-a", A) });

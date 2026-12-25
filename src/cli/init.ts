@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { addressNamesWhoAsks, registryWithSlash } from "../cache.js";
 import { DEFAULT_REGISTRY } from "../constants.js";
-import { CanonicalManager } from "../index.js";
+import { createCanonicalManager } from "../index.js";
 import { isAddressSpec } from "../manager/package-spec.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs, savePackageJson } from "./shared.js";
 
@@ -52,7 +52,7 @@ export async function initCommand(args: string[]): Promise<void> {
     const next = { ...packageJson, fcm };
 
     console.log("Installing FHIR packages and building the index...");
-    const manager = CanonicalManager(getConfigFromPackageJson(next));
+    const manager = createCanonicalManager(getConfigFromPackageJson(next));
     let installed: { name: string; version: string }[];
     try {
         // What the command names is added, so it is asked again: `fcm init name` takes the

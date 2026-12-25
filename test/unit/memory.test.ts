@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-    CanonicalManager,
+    createCanonicalManager,
     createMemoryManager,
     FcmError,
     isFcmError,
@@ -347,10 +347,15 @@ describe("createCanonicalManager({ resources }): the disk manager with resources
         await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
         try {
             const resources = [sd(P, "1.0.0", { id: "p1" }), sd(P, "2.0.0", { id: "p2" })];
-            const lenient = CanonicalManager({ packages: [], workingDir: dir, resources });
+            const lenient = createCanonicalManager({ packages: [], workingDir: dir, resources });
             await lenient.init();
             expect((await lenient.resolveEntry(P)).version).toBe("2.0.0");
-            const strict = CanonicalManager({ packages: [], workingDir: dir, resources, choice: { several: "error" } });
+            const strict = createCanonicalManager({
+                packages: [],
+                workingDir: dir,
+                resources,
+                choice: { several: "error" },
+            });
             await strict.init();
             expect(isFcmError(await caught(strict.resolveEntry(P)), "AMBIGUOUS")).toBe(true);
             expect((await strict.resolveEntry(P, { version: "1.0.0" })).version).toBe("1.0.0");
@@ -364,7 +369,7 @@ describe("createCanonicalManager({ resources }): the disk manager with resources
         const dir = "tmp/memory-resources-test";
         await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
         try {
-            const m = CanonicalManager({ packages: [], workingDir: dir, resources: [sd(P, "3.0.0")] });
+            const m = createCanonicalManager({ packages: [], workingDir: dir, resources: [sd(P, "3.0.0")] });
             await m.init();
             const entry = await m.resolveEntry(P);
             expect(entry.package).toEqual(MEMORY_PACKAGE);

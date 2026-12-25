@@ -4,8 +4,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Canonicals } from "@atomic-ehr/core";
 import {
-    CanonicalManager,
     createCache,
+    createCanonicalManager,
     createMemoryManager,
     createXverResolver,
     isFcmError,
@@ -65,12 +65,15 @@ describe("the cache of a manager (Config.cache)", () => {
         }
         return folder;
     };
-    const add = async (m: ReturnType<typeof CanonicalManager>, name: string, resources: Record<string, unknown>[]) =>
-        m.addLocalPackage({ name, version: "1.0.0", path: await localPackage(name, resources) });
+    const add = async (
+        m: ReturnType<typeof createCanonicalManager>,
+        name: string,
+        resources: Record<string, unknown>[],
+    ) => m.addLocalPackage({ name, version: "1.0.0", path: await localPackage(name, resources) });
     // A manager that counts the resources it reads (a patch runs once for each read).
-    const counting = (extra: Partial<Parameters<typeof CanonicalManager>[0]> = {}) => {
+    const counting = (extra: Partial<Parameters<typeof createCanonicalManager>[0]> = {}) => {
         const count = { reads: 0 };
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             skipLocalDependencyInstall: true,
@@ -86,7 +89,7 @@ describe("the cache of a manager (Config.cache)", () => {
         });
         return { manager, count };
     };
-    const codes = async (m: ReturnType<typeof CanonicalManager>, type = "Patient") =>
+    const codes = async (m: ReturnType<typeof createCanonicalManager>, type = "Patient") =>
         (await m.getSearchParametersForResource(type)).map((p) => p.code);
 
     beforeAll(async () => {
@@ -101,7 +104,7 @@ describe("the cache of a manager (Config.cache)", () => {
         const almost = { namespace() {} } as never;
         expect(
             isFcmError(
-                caughtSync(() => CanonicalManager({ packages: [], workingDir: dir(), cache: almost })),
+                caughtSync(() => createCanonicalManager({ packages: [], workingDir: dir(), cache: almost })),
                 "INVALID_CONFIG",
             ),
         ).toBe(true);
@@ -120,7 +123,7 @@ describe("the cache of a manager (Config.cache)", () => {
         for (const cache of wrong) {
             let error: unknown;
             try {
-                CanonicalManager({ packages: [], workingDir: dir(), cache: cache as never });
+                createCanonicalManager({ packages: [], workingDir: dir(), cache: cache as never });
             } catch (e) {
                 error = e;
             }
@@ -176,7 +179,7 @@ describe("the cache of a manager (Config.cache)", () => {
         const folder = await localPackage("shared.swap", [sp("old1"), sp("old2")]);
         let again: Promise<unknown> | undefined;
         let armed = false;
-        const m: ReturnType<typeof CanonicalManager> = CanonicalManager({
+        const m: ReturnType<typeof createCanonicalManager> = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             skipLocalDependencyInstall: true,
@@ -210,7 +213,7 @@ describe("the cache of a manager (Config.cache)", () => {
         const workingDir = dir();
         let again: Promise<unknown> | undefined;
         let armed = false;
-        const m: ReturnType<typeof CanonicalManager> = CanonicalManager({
+        const m: ReturnType<typeof createCanonicalManager> = createCanonicalManager({
             packages: [],
             workingDir,
             skipLocalDependencyInstall: true,
@@ -244,7 +247,7 @@ describe("the cache of a manager (Config.cache)", () => {
     });
 
     test("search and resolve are of one index: a package replaced while they are asked does not mix into the answer", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
         await m.init();
         await add(m, "shared.search", [sp("old1"), sp("old2")]);
         const folder = await localPackage("shared.search", [sp("new1"), sp("new2")]);
@@ -265,7 +268,7 @@ describe("the cache of a manager (Config.cache)", () => {
 
     test("search and resolve whose files a flush removed while they were asked are answered by the new index", async () => {
         const workingDir = dir();
-        const m = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        const m = createCanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
         await m.init();
         await add(m, "shared.gone", [sp("a"), sp("b")]);
         // What a flush does first: the installed files go. Then the flush and a new init.
@@ -288,7 +291,7 @@ describe("the cache of a manager (Config.cache)", () => {
 
     test("a choice that compares its candidates is made again when a flush removed their files while it was made", async () => {
         const workingDir = dir();
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir,
             skipLocalDependencyInstall: true,
@@ -367,7 +370,7 @@ describe("the cache of a manager (Config.cache)", () => {
     test("the namespace has a size, a constant of the package", () => {
         expect(SEARCH_PARAMETERS_KEPT).toBe(1000);
         const cache = createCache();
-        CanonicalManager({ packages: [], workingDir: dir(), cache });
+        createCanonicalManager({ packages: [], workingDir: dir(), cache });
         // Taken again with the same size it is the same namespace; with another it is an error.
         expect(() => cache.namespace("fcm.searchParameters", { max: SEARCH_PARAMETERS_KEPT })).not.toThrow();
         expect(() => cache.namespace("fcm.searchParameters", { max: SEARCH_PARAMETERS_KEPT + 1 })).toThrow(
@@ -376,7 +379,7 @@ describe("the cache of a manager (Config.cache)", () => {
     });
 
     test("reading the packages again: flushCache and init asked together are one change for who asks", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
         await m.init();
         await add(m, "shared.again", [sd(A)]);
         const before = m.revision();
@@ -506,7 +509,7 @@ describe("a manager is the canonicals port of @atomic-ehr/core", () => {
         await memory.init();
         const ports: Canonicals[] = [
             memory,
-            CanonicalManager({ packages: [], workingDir: path.join(process.cwd(), "tmp", "shared-cache-port") }),
+            createCanonicalManager({ packages: [], workingDir: path.join(process.cwd(), "tmp", "shared-cache-port") }),
             createXverResolver({ tables: {}, fhirVersion: "4.0.1", targetTypes: () => "type" }),
         ];
         const fcm = ports[0] as Canonicals;

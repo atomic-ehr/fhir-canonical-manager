@@ -82,28 +82,33 @@ import {
     tagOf,
 } from "./package-spec.js";
 
-/**
- * Resolve the effective `packageIndex` mode, translating the deprecated
- * `ignorePackageIndex` boolean. Throws if both are set.
- */
-const packageIndexModeOf = (config: Config): PackageIndexMode => {
-    // No deprecated flag → just use packageIndex (default "use").
-    if (config.ignorePackageIndex === undefined) return config.packageIndex ?? "use";
+/** What a manager does with the `.index.json` a package ships when `Config.packageIndex` is left out. */
+export const DEFAULT_PACKAGE_INDEX: PackageIndexMode = "use";
 
-    if (config.packageIndex !== undefined) {
-        throw new FcmError(
-            "INVALID_CONFIG",
-            "Cannot set both `packageIndex` and the deprecated `ignorePackageIndex`. Use `packageIndex` only.",
-        );
-    }
-    return config.ignorePackageIndex ? "regenerate" : "use";
+const PACKAGE_INDEX_MODES: ReadonlySet<string> = new Set<PackageIndexMode>(["use", "recover", "regenerate"]);
+
+/** Options a manager had and has no more, each with what is given instead of it. */
+const REMOVED_OPTIONS: Record<string, string> = {
+    preprocessPackage: "give `patches` — `packageJson` and `fhirResource` handlers",
+    ignorePackageIndex: 'give `packageIndex` — "regenerate" where it was true, "use" where it was false',
 };
 
-const resolvePackageIndexMode = (config: Config): PackageIndexMode => {
-    const mode = packageIndexModeOf(config);
-    if (config.ignorePackageIndex !== undefined) {
-        console.warn(
-            '`ignorePackageIndex` is deprecated; use `packageIndex` instead ("regenerate" replaces `true`, "use" replaces `false`).',
+/** INVALID_CONFIG for an option that was removed: it is not dropped without a word. */
+const refuseRemovedOptions = (config: Config): void => {
+    for (const [option, instead] of Object.entries(REMOVED_OPTIONS)) {
+        if ((config as unknown as Record<string, unknown>)[option] !== undefined) {
+            throw new FcmError("INVALID_CONFIG", `Config.${option} was removed: ${instead}`);
+        }
+    }
+};
+
+/** `Config.packageIndex` as it is used, or INVALID_CONFIG: a misspelt mode is not the default. */
+const checkedPackageIndex = (given: PackageIndexMode | undefined): PackageIndexMode => {
+    const mode = given ?? DEFAULT_PACKAGE_INDEX;
+    if (!PACKAGE_INDEX_MODES.has(mode)) {
+        throw new FcmError(
+            "INVALID_CONFIG",
+            `packageIndex is "use", "recover" or "regenerate", not ${JSON.stringify(mode)}`,
         );
     }
     return mode;
@@ -242,30 +247,12 @@ const keepArchive = async (workingDir: string, bytes: Uint8Array, hash: string):
     return kept;
 };
 
-/** Compose `config.patches` (and the deprecated `preprocessPackage`, last) into one effective patch. */
-const resolveEffectivePatch = (config: Config): Patches => {
-    const configured = config.patches ?? {};
-    const patches: Patches = {
-        packageJson: [...(configured.packageJson ?? [])],
-        indexEntry: [...(configured.indexEntry ?? [])],
-        fhirResource: [...(configured.fhirResource ?? [])],
-    };
-    if (config.preprocessPackage) {
-        const legacy = config.preprocessPackage;
-        // The legacy hook predates per-phase handlers: it takes a kind-tagged PreprocessContext
-        // and only transforms packages/resources. Bridge it — add `kind` going in, strip it (and
-        // guard against a wrong-kind return) coming out — as packageJson/fhirResource handlers.
-        patches.packageJson.push((pkg, packageJson) => {
-            const r = legacy({ kind: "package", package: pkg, packageJson });
-            return r.kind === "package" ? r.packageJson : undefined;
-        });
-        patches.fhirResource.push((pkg, resource) => {
-            const r = legacy({ kind: "resource", package: pkg, resource });
-            return r.kind === "resource" ? r.resource : undefined;
-        });
-    }
-    return patches;
-};
+/** `Config.patches` with every phase there: the lists as given, a phase left out is empty. */
+const patchesOf = (config: Config): Patches => ({
+    packageJson: [...(config.patches?.packageJson ?? [])],
+    indexEntry: [...(config.patches?.indexEntry ?? [])],
+    fhirResource: [...(config.patches?.fhirResource ?? [])],
+});
 
 interface LocalPackageEntry {
     config: LocalPackageConfig & { path: string };
@@ -358,6 +345,8 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const packageSpecs = [...(config.packages ?? [])].map(normalizePackageSpec);
     // A misspelt mode is an error when the manager is made, not the default.
     const choiceSettings = checkedChoice(config.choice);
+    refuseRemovedOptions(config);
+    const packageIndexMode = checkedPackageIndex(config.packageIndex);
     const localPackages = new Map<string, LocalPackageEntry>();
     const pathPackageMeta = new Map<string, PackageId>();
     // The archives added (addTgzPackage, resolveMissing), by path — and the packages named by an
@@ -394,7 +383,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         // run per manager).
         const settings = settingsKeyPart({
             registry,
-            packageIndex: packageIndexModeOf(config),
+            packageIndex: packageIndexMode,
             skipLocalDependencyInstall: config.skipLocalDependencyInstall === true,
         });
         const tagParts = Array.from(tags, ([tag, version]) => JSON.stringify({ type: "tag", tag, version }));
@@ -503,7 +492,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
             });
         return run;
     };
-    const effectivePatches = resolveEffectivePatch(config);
+    const effectivePatches = patchesOf(config);
 
     const installConfiguredLocalPackages = async (npmPackagePath: string, report: PatchReportSink): Promise<void> => {
         const skipDependencyInstall = config.skipLocalDependencyInstall === true;
@@ -758,15 +747,6 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
         const report: PatchReportSink = (entry) => {
             said.push(entry);
         };
-
-        // Validate + resolve up front so the both-set error / deprecation fires regardless of cache state.
-        const packageIndexMode = resolvePackageIndexMode(config);
-        if (config.ignorePackageIndex !== undefined) {
-            report({
-                kind: "deprecation",
-                message: "`ignorePackageIndex` is deprecated; use `packageIndex`.",
-            });
-        }
 
         await adoptListedArchives();
         await settleMoving();

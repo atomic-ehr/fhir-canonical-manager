@@ -85,14 +85,6 @@ export interface SourceContext {
     path?: string;
 }
 
-/**
- * @deprecated Use `patches` (per-phase handlers). Kind-discriminated context for the legacy
- * `preprocessPackage` hook; only the package and resource phases are surfaced to it.
- */
-export type PreprocessContext =
-    | { kind: "package"; package: PackageId; packageJson: Record<string, unknown> }
-    | { kind: "resource"; package: PackageId; resource: Resource };
-
 /** A structured record of a defect-handling action CM took (returned by `report()`). */
 export type ReportEntry =
     | {
@@ -189,17 +181,10 @@ export interface Config {
     dropCache?: boolean;
     /** Force a specific package manager; auto-detected when omitted. */
     packageManager?: PackageManager;
-    /** Hook to preprocess packages and resources. Receives a discriminated union with `kind` field. */
-    preprocessPackage?: (context: PreprocessContext) => PreprocessContext;
-    /** Composable patch handlers applied to packages, index entries, and resources (run before `preprocessPackage`). */
+    /** Composable patch handlers applied to packages, index entries, and resources. */
     patches?: Partial<Patches>;
-    /** How to treat shipped `.index.json` files (default `"use"`). */
+    /** How to treat shipped `.index.json` files (default `DEFAULT_PACKAGE_INDEX`, `"use"`). */
     packageIndex?: PackageIndexMode;
-    /**
-     * @deprecated Use `packageIndex` instead (`true` → `"regenerate"`, `false` → `"use"`).
-     * Setting both `packageIndex` and `ignorePackageIndex` throws.
-     */
-    ignorePackageIndex?: boolean;
     /**
      * Off unless set. With it, a canonical url that no installed package has is looked for in
      * a package catalog; the package found is downloaded and installed the usual way (with

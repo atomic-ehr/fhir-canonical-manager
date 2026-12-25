@@ -1,4 +1,4 @@
-import { CanonicalManager } from "../index.js";
+import { createCanonicalManager } from "../index.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 export async function listCommand(args: string[]): Promise<void> {
@@ -14,7 +14,7 @@ export async function listCommand(args: string[]): Promise<void> {
     }
 
     const config = getConfigFromPackageJson(packageJson);
-    const manager = CanonicalManager(config);
+    const manager = createCanonicalManager(config);
     await manager.init();
 
     try {

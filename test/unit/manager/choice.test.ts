@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CanonicalManager, isFcmError, isNotFound } from "../../../src";
+import { createCanonicalManager, isFcmError, isNotFound } from "../../../src";
 
 // Which entry answers a url (README, "Which entry answers") — over packages on disk.
 const U = "http://example.org/fhir/StructureDefinition/Chosen";
@@ -54,9 +54,9 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
     };
     const managerOf = async (
         packages: Awaited<ReturnType<typeof pkg>>[],
-        choice?: Parameters<typeof CanonicalManager>[0]["choice"],
+        choice?: Parameters<typeof createCanonicalManager>[0]["choice"],
     ) => {
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             // The dependencies are the local packages beside: nothing is asked of a registry.
@@ -280,7 +280,7 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
         // There, and not a file that can be read: a folder of that name.
         await fs.rm(file);
         await fs.mkdir(file);
-        const m = CanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), skipLocalDependencyInstall: true });
         // Adding a package builds the index: that is where the file is looked into.
         const failed = await caught(m.addLocalPackage(unreadable));
         expect(failed).toBeInstanceOf(Error);
@@ -295,7 +295,7 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
     test("a name every object has is a name like any other: constructor, __proto__, toString", async () => {
         const workingDir = dir();
         const held = await pkg("names.held", [], { version: "1.0.0" });
-        const ask = async (m: ReturnType<typeof CanonicalManager>) => {
+        const ask = async (m: ReturnType<typeof createCanonicalManager>) => {
             for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
                 // A package of that name is not held: the reference is answered from what is loaded.
                 const entry = await m.resolveEntry(U, { sourceContext: { package: { name, version: "1" } } });
@@ -306,13 +306,13 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
                 expect(isFcmError(await caught(m.packageJson(name)), "PACKAGE_NOT_FOUND")).toBe(true);
             }
         };
-        const cold = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        const cold = createCanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
         await cold.addLocalPackage(held);
         await cold.init();
         await ask(cold);
         await cold.destroy();
         // The same over the record read back from the disk.
-        const warm = CanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
+        const warm = createCanonicalManager({ packages: [], workingDir, skipLocalDependencyInstall: true });
         await warm.addLocalPackage(held);
         await warm.init();
         await ask(warm);
@@ -320,7 +320,7 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
     });
 
     test("what a patch of a resource says is in the report of the manager", async () => {
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             skipLocalDependencyInstall: true,
@@ -345,10 +345,10 @@ describe("the manager of installed packages chooses by the rule of pick.ts", () 
 
     test("a misspelt choice is INVALID_CONFIG when the manager is made", () => {
         expect(() =>
-            CanonicalManager({ packages: [], workingDir: dir(), choice: { several: "first" as never } }),
+            createCanonicalManager({ packages: [], workingDir: dir(), choice: { several: "first" as never } }),
         ).toThrow("choice.several");
         expect(() =>
-            CanonicalManager({ packages: [], workingDir: dir(), choice: { outsideContext: "warn" as never } }),
+            createCanonicalManager({ packages: [], workingDir: dir(), choice: { outsideContext: "warn" as never } }),
         ).toThrow("choice.outsideContext");
     });
 });

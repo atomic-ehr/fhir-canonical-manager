@@ -7,7 +7,7 @@
  *     .start();
  *   await ctx.fcm.resolveEntry(url);
  *
- * `CanonicalManager(config)` and `init()` do the same by hand; the step is for an application
+ * `createCanonicalManager(config)` and `init()` do the same by hand; the step is for an application
  * that builds one context for several libraries.
  */
 
@@ -28,7 +28,7 @@ export function provideCanonicals(
     if ((config as { cache?: unknown } | undefined)?.cache !== undefined) {
         throw new FcmError(
             "INVALID_CONFIG",
-            "provideCanonicals keeps in the cache of the context (ctx.cache) and takes no cache of its own; a manager with its own cache is CanonicalManager({ cache })",
+            "provideCanonicals keeps in the cache of the context (ctx.cache) and takes no cache of its own; a manager with its own cache is createCanonicalManager({ cache })",
         );
     }
     // The options are taken now: what is written into `config` after this is not read.

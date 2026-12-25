@@ -5,14 +5,14 @@ The main orchestration layer that coordinates all other modules.
 ## Import
 
 ```typescript
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 // or
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 ```
 
 ## Factory Function
 
-### `CanonicalManager(config: Config): ICanonicalManager`
+### `createCanonicalManager(config: Config): CanonicalManager`
 
 Creates a new CanonicalManager instance.
 
@@ -29,7 +29,7 @@ interface Config {
 #### Example
 
 ```typescript
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1'],
   workingDir: './fhir-cache',
   registry: 'https://fs.get-ig.org/pkgs/'
@@ -215,7 +215,7 @@ try {
 
 ```typescript
 // Create
-const manager = CanonicalManager(config);
+const manager = createCanonicalManager(config);
 
 // Initialize
 await manager.init();

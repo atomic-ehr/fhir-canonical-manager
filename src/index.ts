@@ -16,8 +16,8 @@ export {
 // Errors with a stable code (NOT_FOUND, NO_MATCH, …)
 export { FcmError, type FcmErrorCode, isFcmError, isNotFound } from "./errors.js";
 export { type Cache, createCache } from "./kept.js";
-// Re-export main CanonicalManager factory (CanonicalManager is a backward-compatible alias)
-export { createCanonicalManager, createCanonicalManager as CanonicalManager } from "./manager/canonical.js";
+// The manager over packages on disk
+export { createCanonicalManager, DEFAULT_PACKAGE_INDEX } from "./manager/canonical.js";
 // A manager over resources held in memory (tests, callers that have the resources already)
 export {
     createMemoryManager,
@@ -28,13 +28,9 @@ export {
     withMemoryResources,
 } from "./memory.js";
 // Composable patches are exposed via the "@atomic-ehr/fhir-canonical-manager/patch" subpath (src/patches.ts).
-export type { ReferenceManager as ReferenceManagerType } from "./reference.js";
-// Re-export reference management (ReferenceManager is a backward-compatible alias)
-export { createReferenceManager, createReferenceManager as ReferenceManager } from "./reference.js";
+export { createReferenceManager, type ReferenceManager } from "./reference.js";
 // The manager as a step of system() of @atomic-ehr/core
 export { closeCanonicals, provideCanonicals } from "./system.js";
-// Re-export CanonicalManager type interface with T prefix
-export type { CanonicalManager as TCanonicalManager } from "./types/core.js";
 // Re-export all public types
 export * from "./types/index.js";
 // Cross-version extensions built from the path tables of hl7.fhir.xver-extensions

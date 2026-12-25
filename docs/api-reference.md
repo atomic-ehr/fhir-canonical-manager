@@ -8,7 +8,7 @@ FHIR Canonical Manager provides a modular API organized into 9 distinct componen
 
 ```typescript
 // Main factory function
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 
 // Alternative imports
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
@@ -47,10 +47,10 @@ The API is organized into the following modules:
 ### Basic Usage
 
 ```typescript
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 
 // Create manager instance
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1'],
   workingDir: './fhir-cache'
 });

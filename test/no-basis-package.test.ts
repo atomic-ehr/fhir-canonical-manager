@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { CanonicalManager } from "../src/index.js";
+import { createCanonicalManager } from "../src/index.js";
 import type { CanonicalManager as ICanonicalManager } from "../src/types/index.js";
 
 describe("CanonicalManager - Packages without .index.json", () => {
@@ -18,7 +18,7 @@ describe("CanonicalManager - Packages without .index.json", () => {
         // Clean up test directory
         await fs.rm(testWorkingDir, { recursive: true, force: true }).catch(() => {});
 
-        manager = CanonicalManager({
+        manager = createCanonicalManager({
             packages: ["hl7.fhir.no.basis@2.2.2"],
             workingDir: testWorkingDir,
             registry: "https://fs.get-ig.org/pkgs/",

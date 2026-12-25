@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 import { registryWithSlash, saidWithoutCredentials } from "../../../src/cache";
 import { initCommand } from "../../../src/cli/init";
 import { installPackages } from "../../../src/package";
@@ -96,7 +96,7 @@ describe("a package named by an address or by a tag", () => {
     });
 
     const manager = (workingDir: string, packagesOf: string[], config: Partial<Config> = {}) =>
-        CanonicalManager({ packages: packagesOf, workingDir, registry, ...config });
+        createCanonicalManager({ packages: packagesOf, workingDir, registry, ...config });
     const versionOf = async (m: ReturnType<typeof manager>, name: string): Promise<string | undefined> =>
         (await m.resolveEntry(URL_OF(name))).version;
     const records = (workingDir: string): string[] =>

@@ -68,7 +68,7 @@ describe("CanonicalManager", () => {
     await fs.rm(testWorkingDir, { recursive: true, force: true })
       .catch(() => {});
     
-    manager = CanonicalManager({
+    manager = createCanonicalManager({
       packages: ["hl7.fhir.r4.core@4.0.1"],
       workingDir: testWorkingDir,
       registry: "https://fs.get-ig.org/pkgs/",

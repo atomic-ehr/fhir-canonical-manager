@@ -39,11 +39,11 @@ The rules are those of the cache, the same for every library that uses it:
 ## Sharing one cache
 
 ```typescript
-import { CanonicalManager, createCache, createXverResolver } from "@atomic-ehr/fhir-canonical-manager";
+import { createCanonicalManager, createCache, createXverResolver } from "@atomic-ehr/fhir-canonical-manager";
 
 const cache = createCache();                     // one for the application
 const xver = createXverResolver({ tables, fhirVersion: "4.0.1", targetTypes, cache });
-const fcm = CanonicalManager({ packages, workingDir, resolvers: [xver], cache });
+const fcm = createCanonicalManager({ packages, workingDir, resolvers: [xver], cache });
 ```
 
 `Config.cache` and `XverResolverConfig.cache` take the cache an application shares between its libraries

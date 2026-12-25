@@ -58,9 +58,9 @@ bun add @atomic-ehr/fhir-canonical-manager
 
 ### Basic Usage
 ```typescript
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 
-const manager = CanonicalManager({
+const manager = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1'],
   workingDir: './fhir-cache'
 });

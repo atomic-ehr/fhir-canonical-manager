@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { CanonicalManager } from "../index.js";
+import { createCanonicalManager } from "../index.js";
 import { getConfigFromPackageJson, loadPackageJson, parseArgs } from "./shared.js";
 
 /**
@@ -15,7 +15,7 @@ export async function pruneCommand(args: string[]): Promise<void> {
         throw new Error("No FHIR packages configured\nRun 'fcm init' first to initialize packages");
     }
 
-    const manager = CanonicalManager(getConfigFromPackageJson(packageJson));
+    const manager = createCanonicalManager(getConfigFromPackageJson(packageJson));
     // What stays is what the configured list stands on: its record is found or built first.
     await manager.init();
     try {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-    CanonicalManager,
     chainManagers,
+    createCanonicalManager,
     createMemoryManager,
     createResolver,
     FcmError,
@@ -216,7 +216,7 @@ describe("createCanonicalManager({ resolvers }): own resolvers between memory an
         try {
             const first = oneUrl(A, "5.0.0");
             const second = oneUrl(B, "6.0.0");
-            const m = CanonicalManager({
+            const m = createCanonicalManager({
                 packages: [],
                 workingDir: dir,
                 resources: [sd(A, "3.0.0")],

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 import { ensureDependency, inPackage } from "../../../src/patches";
 import type { PackagePatch } from "../../../src/types";
 
@@ -25,7 +25,7 @@ describe("packageJson patches on a warm cache", () => {
     });
 
     const init = async (packageJson: PackagePatch[]) => {
-        const manager = CanonicalManager({
+        const manager = createCanonicalManager({
             packages: [`${BASE}@1.1.0`],
             workingDir: path.join(root, "wd"),
             patches: { packageJson },

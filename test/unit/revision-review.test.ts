@@ -3,7 +3,7 @@ import { readdirSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { CanonicalManager, chainManagers, createMemoryManager, createResolver, isFcmError } from "../../src";
+import { chainManagers, createCanonicalManager, createMemoryManager, createResolver, isFcmError } from "../../src";
 import { tarOf } from "../utils";
 
 // Review of dc90a5e (revision): an answer changes only when the revision does.
@@ -50,8 +50,11 @@ describe("review of revision(): what is answered is not the index", () => {
         }
         return folder;
     };
-    const add = async (m: ReturnType<typeof CanonicalManager>, name: string, resources: Record<string, unknown>[]) =>
-        m.addLocalPackage({ name, version: "1.0.0", path: await localPackage(name, resources) });
+    const add = async (
+        m: ReturnType<typeof createCanonicalManager>,
+        name: string,
+        resources: Record<string, unknown>[],
+    ) => m.addLocalPackage({ name, version: "1.0.0", path: await localPackage(name, resources) });
 
     beforeAll(async () => {
         await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
@@ -62,7 +65,7 @@ describe("review of revision(): what is answered is not the index", () => {
     });
 
     test("installed packages: a list, an entry, a manifest that the caller changes changes nothing", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         await add(m, "review.a", [sd(A)]);
         const revision = m.revision();
@@ -107,7 +110,7 @@ describe("review of revision(): what is answered is not the index", () => {
     });
 
     test("search parameters: what is answered is a copy, the first time and every time after", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         await add(m, "review.sp", [sp()]);
 
@@ -125,7 +128,7 @@ describe("review of revision(): what is answered is not the index", () => {
     test("search parameters: a list read while the index was dropped is not kept for the next index", async () => {
         // The index is dropped in the middle of the read — from a patch, the one place inside it.
         let drop = false;
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             patches: {
@@ -156,7 +159,7 @@ describe("review of revision(): what is answered is not the index", () => {
     });
 
     test("a package being added: who asks meanwhile waits for it instead of finding no index", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         await add(m, "review.a", [sd(A)]);
         const before = m.revision();
@@ -178,7 +181,7 @@ describe("review of revision(): what is answered is not the index", () => {
 
     test("a build that fails leaves nothing behind: the packages before it are there, once", async () => {
         let broken = true;
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             patches: {
@@ -308,7 +311,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
 
     test("an archive that is refused: the manager is as it was — ready, its files, its revision — and builds again", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd, patches: refusing("whole.z") });
+        const m = createCanonicalManager({ packages: [], workingDir: wd, patches: refusing("whole.z") });
         await m.init();
         await m.addTgzPackage({ archivePath: await archive("a.tgz", "whole.a", A) });
         const before = m.revision();
@@ -330,14 +333,14 @@ describe("review of revision(): a change that fails changes nothing", () => {
         await m.init();
         expect(await m.packages()).toEqual([{ name: "whole.a", version: "1.0.0" }]);
         // Another manager over the same working directory, the same packages: the same.
-        const again = CanonicalManager({ packages: [], workingDir: wd, patches: refusing("whole.z") });
+        const again = createCanonicalManager({ packages: [], workingDir: wd, patches: refusing("whole.z") });
         await again.init();
         await again.addTgzPackage({ archivePath: path.join(tmpRoot, "a.tgz") });
         expect(((await again.resolve(A)) as { url?: string }).url).toBe(A);
     });
 
     test("a local package whose folder broke, added again: the one indexed before stays, and is read", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         const at = await folder("whole.local", A);
         await m.addLocalPackage({ name: "whole.local", version: "1.0.0", path: at });
@@ -352,7 +355,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("dropCache under an index in place does not take its files away", async () => {
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             dropCache: true,
@@ -365,7 +368,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("an archive is named by its own manifest; without one it is not a package", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         const before = m.revision();
         const bare = await caught(m.addTgzPackage({ archivePath: await archive("bare.tgz", "whole.a", A, false) }));
@@ -379,7 +382,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("an archive replaced under the same path and added again is another package set", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         const at = await archive("same.tgz", "whole.same", A);
         await m.addTgzPackage({ archivePath: at });
@@ -397,7 +400,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("an archive replaced by one that is refused: the manager still knows the archive it added", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), patches: refusing("whole.bad") });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), patches: refusing("whole.bad") });
         await m.init();
         const at = await archive("known.tgz", "whole.known", A);
         await m.addTgzPackage({ archivePath: at });
@@ -415,7 +418,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("the ids init() and addPackages() answer are copies — installed and in memory", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         await m.addTgzPackage({ archivePath: await archive("ids.tgz", "whole.ids", A) });
         const revision = m.revision();
@@ -432,7 +435,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("init, destroy and flushCache are changes like the others: one at a time", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         // Two at once build one index.
         await Promise.all([m.init(), m.init()]);
         expect(m.revision()).toBe(1);
@@ -495,11 +498,11 @@ describe("review of revision(): a change that fails changes nothing", () => {
             },
         ],
     };
-    const titleOf = async (m: ReturnType<typeof CanonicalManager>) =>
+    const titleOf = async (m: ReturnType<typeof createCanonicalManager>) =>
         ((await m.resolve(A)) as { title?: string }).title;
 
     test("an archive replaced by one that is refused, then a package added again: nothing is installed over the index in place", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir(), dropCache: true, patches: refusingBad });
+        const m = createCanonicalManager({ packages: [], workingDir: dir(), dropCache: true, patches: refusingBad });
         await m.init();
         const at = await titled("refused/a.tgz", "OLD");
         await m.addTgzPackage({ archivePath: at });
@@ -518,7 +521,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
 
     test("an archive replaced and not added again: what is built next installs the bytes that were added", async () => {
         const wd = dir();
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         const at = await titled("replaced/a.tgz", "OLD");
         const old = await fs.readFile(at);
@@ -531,7 +534,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
         // Another manager over the same working directory and the first bytes: the record
         // kept under their key is the index over them.
         await fs.writeFile(at, old);
-        const again = CanonicalManager({ packages: [], workingDir: wd });
+        const again = createCanonicalManager({ packages: [], workingDir: wd });
         await again.init();
         await again.addTgzPackage({ archivePath: at });
         await again.addLocalPackage({ name: "whole.c", version: "1.0.0", path: local });
@@ -541,12 +544,12 @@ describe("review of revision(): a change that fails changes nothing", () => {
     test("a path to an archive in the list of packages is an archive added: named by its manifest, its bytes in the cache key", async () => {
         const wd = dir();
         const at = await titled("listed/a.tgz", "OLD");
-        const m = CanonicalManager({ packages: [at], workingDir: wd });
+        const m = createCanonicalManager({ packages: [at], workingDir: wd });
         expect(Object.values(await m.init())).toEqual([{ name: "whole.titled", version: "1.0.0" }]);
         expect(await titleOf(m)).toBe("OLD");
 
         await titled("listed/a.tgz", "NEW");
-        const again = CanonicalManager({ packages: [at], workingDir: wd });
+        const again = createCanonicalManager({ packages: [at], workingDir: wd });
         await again.init();
         expect(await titleOf(again)).toBe("NEW");
         // The first manager is over the bytes it was built on.
@@ -555,7 +558,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
 
     test("an init that fails over an archive in the list forgets the archive: replaced and built again, it is the new one", async () => {
         const at = await titled("init/a.tgz", "NEW", true);
-        const m = CanonicalManager({ packages: [at], workingDir: dir(), patches: refusingBad });
+        const m = createCanonicalManager({ packages: [at], workingDir: dir(), patches: refusingBad });
         expect(await caught(m.init())).toBeInstanceOf(Error);
         expect(m.revision()).toBe(0);
         await titled("init/a.tgz", "OLD");
@@ -566,7 +569,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     test("the copy kept of an archive is changed or gone: taken again from the path while that is the same bytes, else the archive has to be added again", async () => {
         const wd = dir();
         const keptDir = path.join(wd, "archives");
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         const at = await titled("kept/a.tgz", "OLD");
         await m.addTgzPackage({ archivePath: at });
@@ -599,7 +602,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
         write(title);
         return { at, write };
     };
-    const titleOfZ = async (m: ReturnType<typeof CanonicalManager>) =>
+    const titleOfZ = async (m: ReturnType<typeof createCanonicalManager>) =>
         ((await m.resolve(Z)) as { title?: string }).title;
 
     test("a local folder changed while it is being added: what is installed is the copy the cache key names", async () => {
@@ -607,7 +610,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
         const local = await titledFolder("whole.race", "OLD");
         const at = await titled("race/a.tgz", "OLD");
         const config = { name: "whole.race", version: "1.0.0", path: local.at };
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addTgzPackage({ archivePath: at });
 
@@ -633,7 +636,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
         // The folder as it was again: another manager over the same working directory finds the
         // record of those files, and it is those files.
         local.write("OLD");
-        const again = CanonicalManager({ packages: [], workingDir: wd });
+        const again = createCanonicalManager({ packages: [], workingDir: wd });
         await again.init();
         await again.addTgzPackage({ archivePath: at });
         await again.addLocalPackage(config);
@@ -651,7 +654,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
         const wd = dir();
         const local = await titledFolder("whole.kept", "OLD");
         const config = { name: "whole.kept", version: "1.0.0", path: local.at };
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addLocalPackage(config);
 
@@ -663,7 +666,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
             JSON.stringify({ ...sd(Z), title: "TAMPERED" }),
         );
         // Built from nothing, nothing on disk loaded: the folder is read and installed again.
-        const again = CanonicalManager({ packages: [], workingDir: wd, dropCache: true });
+        const again = createCanonicalManager({ packages: [], workingDir: wd, dropCache: true });
         await again.init();
         await again.addLocalPackage(config);
         expect(await titleOfZ(again)).toBe("OLD");
@@ -671,7 +674,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
 
     test("addPackages of an archive already in the list reads it again, as addTgzPackage does", async () => {
         const at = await titled("again/a.tgz", "OLD");
-        const m = CanonicalManager({ packages: [at], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [at], workingDir: dir() });
         await m.init();
         expect(await titleOf(m)).toBe("OLD");
         const before = m.revision();
@@ -693,7 +696,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
     });
 
     test("a dependency of a local package is a package of the registry: a path is refused", async () => {
-        const m = CanonicalManager({ packages: [], workingDir: dir() });
+        const m = createCanonicalManager({ packages: [], workingDir: dir() });
         await m.init();
         const before = m.revision();
         const at = await titled("dep/a.tgz", "OLD");
@@ -711,7 +714,7 @@ describe("review of revision(): a change that fails changes nothing", () => {
 
     test("a working directory with a space in its name: an archive and a local folder are installed", async () => {
         const wd = path.join(tmpRoot, "with a space", "wd");
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         await m.addTgzPackage({ archivePath: await titled("space/a.tgz", "OLD") });
         await m.addLocalPackage({ name: "whole.space", version: "1.0.0", path: await folder("whole.space", Z) });

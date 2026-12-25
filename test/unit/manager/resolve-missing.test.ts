@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { CanonicalManager } from "../../../src";
+import { createCanonicalManager } from "../../../src";
 import { tarOf } from "../../utils";
 
 // No network: the catalog and the .tgz come from a fetch written here; the package is
@@ -107,7 +107,7 @@ describe("resolveMissing", () => {
         const original = globalThis.fetch;
         globalThis.fetch = s.fetch;
         try {
-            const m = CanonicalManager({ packages: [], workingDir: dir() });
+            const m = createCanonicalManager({ packages: [], workingDir: dir() });
             await m.init();
             await expect(m.resolveEntry(PROFILE)).rejects.toThrow("Cannot resolve canonical URL");
         } finally {
@@ -118,7 +118,7 @@ describe("resolveMissing", () => {
 
     test("with it: the latest package of this FHIR version is installed and the url resolves", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -143,7 +143,7 @@ describe("resolveMissing", () => {
 
     test("a package fetched is a new revision; a question it does not answer changes nothing kept", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -173,7 +173,7 @@ describe("resolveMissing", () => {
             catalog: { [OTHER]: [entry], [PROFILE]: [entry] },
             files: { "https://cdn.test/f-1.0.0.tgz": packageTgz("example.fetched", "1.0.0", PROFILE) },
         });
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -189,7 +189,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         delete served.files["https://cdn.test/f-2.0.0.tgz"];
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -200,7 +200,7 @@ describe("resolveMissing", () => {
 
     test("found nowhere: an error, and the catalog is not asked twice", async () => {
         const s = server({ catalog: {}, files: {} });
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -213,7 +213,7 @@ describe("resolveMissing", () => {
 
     test("maxInstalls 0: nothing is downloaded", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 0 },
@@ -230,7 +230,7 @@ describe("resolveMissing", () => {
             (e) => e.name === "example.r5only" || e.name === "hl7.fhir.r4.core",
         );
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -242,7 +242,7 @@ describe("resolveMissing", () => {
 
     test("a relative or non-http url is never looked for", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -265,7 +265,7 @@ describe("resolveMissing", () => {
 
     test("a version asked for: that version is installed, and the answer passes the filters", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -279,7 +279,7 @@ describe("resolveMissing", () => {
     test("a version nobody has: an error, nothing kept or reported, and the url without a version still resolves", async () => {
         const s = server(twoVersions());
         const wd = dir();
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -296,7 +296,7 @@ describe("resolveMissing", () => {
 
     test("with a source context: the catalog is asked once and one package installed", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -317,7 +317,7 @@ describe("resolveMissing", () => {
         served.files["https://cdn.test/f-2.0.0.tgz"] = packageTgz("example.other", "2.0.0", PROFILE);
         const s = server(served);
         const wd = dir();
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -336,7 +336,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         served.files["https://cdn.test/f-2.0.0.tgz"] = packageTgz("example.fetched", "2.0.1", PROFILE);
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -351,7 +351,7 @@ describe("resolveMissing", () => {
         served.files["https://cdn.test/f-2.0.0.tgz"] = gzipSync(new TextEncoder().encode("not a tar"));
         const s = server(served);
         const wd = dir();
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -370,7 +370,7 @@ describe("resolveMissing", () => {
             { name: "example.noversion", version: "9.9.9", url: "https://cdn.test/nv.tgz" },
         ];
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -383,7 +383,7 @@ describe("resolveMissing", () => {
 
     test("two questions at once: one catalog request, one install, one report", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
@@ -399,7 +399,7 @@ describe("resolveMissing", () => {
     test("a reader during an install waits for it instead of failing", async () => {
         const served = twoVersions();
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -419,7 +419,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         delete served.files["https://cdn.test/f-2.0.0.tgz"];
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
@@ -432,7 +432,7 @@ describe("resolveMissing", () => {
     test("an absence is remembered until the cache is flushed, and then asked again", async () => {
         const served: Served = { catalog: {}, files: {} };
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -456,7 +456,7 @@ describe("resolveMissing", () => {
         const file = served.files["https://cdn.test/f-2.0.0.tgz"] as Uint8Array;
         delete served.files["https://cdn.test/f-2.0.0.tgz"];
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
@@ -475,7 +475,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         served.catalogDown = true;
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -491,7 +491,7 @@ describe("resolveMissing", () => {
         const files = { ...served.files };
         served.files = {};
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -515,7 +515,7 @@ describe("resolveMissing", () => {
             "https://cdn.test/f-1.0.0.tgz": new Uint8Array([4, 5, 6]),
         };
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -535,7 +535,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         served.catalogDown = true;
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -551,7 +551,7 @@ describe("resolveMissing", () => {
         const served = twoVersions();
         delete served.files["https://cdn.test/f-2.0.0.tgz"];
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch, maxInstalls: 1 },
@@ -574,7 +574,7 @@ describe("resolveMissing", () => {
             return served;
         };
         const without = server(coreOnly());
-        const m1 = CanonicalManager({
+        const m1 = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: without.fetch },
@@ -584,7 +584,7 @@ describe("resolveMissing", () => {
         expect(without.requests.filter((u) => u.endsWith(".tgz"))).toEqual([]);
 
         const withCore = server(coreOnly());
-        const m2 = CanonicalManager({
+        const m2 = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: withCore.fetch, allowCore: true },
@@ -603,7 +603,7 @@ describe("resolveMissing", () => {
         });
         const asked = async (name: string, allowCore?: boolean) => {
             const s = server(only(name));
-            const m = CanonicalManager({
+            const m = createCanonicalManager({
                 packages: [],
                 workingDir: dir(),
                 resolveMissing: {
@@ -653,7 +653,7 @@ describe("resolveMissing", () => {
 
     test("a source context orders what passes the filters; it does not replace them", async () => {
         const s = server(twoVersions());
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -675,7 +675,7 @@ describe("resolveMissing", () => {
     test("among entries that pass the filters, the one of the context package comes first", async () => {
         const wd = dir();
         await fs.mkdir(wd, { recursive: true });
-        const m = CanonicalManager({ packages: [], workingDir: wd });
+        const m = createCanonicalManager({ packages: [], workingDir: wd });
         await m.init();
         for (const name of ["example.a", "example.b"]) {
             const file = path.resolve(path.join(wd, `${name}.tgz`));
@@ -695,7 +695,7 @@ describe("resolveMissing", () => {
     test("another version of a package already installed is not installed over it; nothing installed before is lost", async () => {
         const s = server(twoVersions());
         const wd = dir();
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -721,7 +721,7 @@ describe("resolveMissing", () => {
         await fs.writeFile(path.join(missingDir(wd), "example.fetched-2.0.0.tgz"), earlier);
         served.files["https://cdn.test/f-2.0.0.tgz"] = earlier;
         served.files["https://cdn.test/f-1.0.0.tgz"] = earlier;
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -738,7 +738,7 @@ describe("resolveMissing", () => {
         await fs.mkdir(missingDir(wd), { recursive: true });
         const foreign = packageTgz("example.other", "3.0.0", PROFILE);
         await fs.writeFile(path.join(missingDir(wd), "example.fetched-2.0.0.tgz"), foreign);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -763,7 +763,7 @@ describe("resolveMissing", () => {
         const foreign = packageTgz("example.other", "3.0.0", PROFILE);
         const taken = path.join(missingDir(wd), `example.fetched-2.0.0-${digestOf(right)}.tgz`);
         await fs.writeFile(taken, foreign);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -782,7 +782,7 @@ describe("resolveMissing", () => {
         const wd = dir();
         await fs.mkdir(missingDir(wd), { recursive: true });
         await fs.writeFile(path.join(missingDir(wd), `example.fetched-2.0.0-${digestOf(right)}.tgz`), right);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: wd,
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
@@ -805,7 +805,7 @@ describe("resolveMissing", () => {
         ];
         served.files["https://cdn.test/f-beta.tgz"] = packageTgz("example.fetched", "1.0.0-beta", PROFILE);
         const s = server(served);
-        const m = CanonicalManager({
+        const m = createCanonicalManager({
             packages: [],
             workingDir: dir(),
             resolveMissing: { catalog: CATALOG, fhirVersion: "4.0.1", fetch: s.fetch },
