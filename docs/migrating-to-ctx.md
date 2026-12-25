@@ -57,7 +57,8 @@ Three rules the rest follows from:
 | `ReferenceManager()` as a function; the types `TCanonicalManager`, `ReferenceManagerType` | `createReferenceManager()`; the types are `CanonicalManager` and `ReferenceManager` | 0.4.0 |
 | `preprocessPackage: (ctx) => …` | `patches: { packageJson: [(pkg, packageJson) => …], fhirResource: [(pkg, resource) => …] }` — a handler returns the changed value, or `undefined` to leave it; the option is `INVALID_CONFIG` now | 0.4.0 |
 | `ignorePackageIndex: true` / `false` | `packageIndex: "regenerate"` / `"use"`; the option is `INVALID_CONFIG` now | 0.4.0 |
-| `packageManager: "npm"` and a token for the registry in `~/.npmrc` | put the token in the address: `registry: "https://user:token@host/…"`; the installer no longer reads the user's `~/.npmrc` or `~/.bunfig.toml` | 0.4.0 |
+| a token for the registry in `~/.npmrc` or `~/.bunfig.toml` | the installer no longer reads the user's files; it gets the environment of the process — name the token there (`npm_config_//host/path/:_authToken` for npm, `NPM_CONFIG_TOKEN` for bun) and name exact versions, or give a user name and a password in the address (`registry: "https://user:password@host/…"`). See "Environment Variables" in [cli-reference.md](./cli-reference.md#environment-variables) | 0.4.0 |
+| `packageIndex: null`, `choice: null`, a `packageManager` that is not `"bun"` or `"npm"` | leave the option out for its default; anything else is `INVALID_CONFIG` | 0.4.0 |
 | a cache of your own over the manager's answers | key it by `fcm.revision()` read before the question | 0.0.38 |
 | removed the cache folder by hand to read packages again | `await Promise.all([fcm.flushCache(), fcm.init()])` — asked together, a reader sees one change. A local folder or an archive: add it again (`addLocalPackage`, `addTgzPackage`) | 0.0.38 |
 | changed an object the manager answered (`entry.package.version = …`) | answers are copies; change your own | 0.0.38 |

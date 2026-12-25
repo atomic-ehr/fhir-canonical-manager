@@ -46,7 +46,7 @@ describe("Package Module", () => {
             // We can't easily mock the actual exec in Bun test
             // So we'll just test the package.json creation
             try {
-                await installPackages(["test-package"], tempDir, "bun");
+                await installPackages(["test-package"], tempDir, "bun", "http://127.0.0.1:9/");
             } catch {
                 // Installation will fail, but package.json should be created
             }
@@ -82,7 +82,7 @@ describe("Package Module", () => {
             await fs.writeFile(path.join(tempDir, "package.json"), JSON.stringify(existingPackage));
 
             try {
-                await installPackages(["test-package"], tempDir, "bun");
+                await installPackages(["test-package"], tempDir, "bun", "http://127.0.0.1:9/");
             } catch {
                 // Installation will fail, but that's ok
             }
@@ -143,17 +143,42 @@ describe("the installer the manager starts", () => {
     let server: ReturnType<typeof Bun.serve>;
     let registry = "";
     let root = "";
-    const kept = {
-        HOME: process.env.HOME,
-        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
-        NPM_CONFIG_USERCONFIG: process.env.NPM_CONFIG_USERCONFIG,
-    };
+    const SET_IN_TESTS = [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "NPM_CONFIG_USERCONFIG",
+        "npm_config_userconfig",
+        "NPM_CONFIG_CACHE",
+        "npm_config_cache",
+        "BUN_INSTALL_CACHE_DIR",
+        "BUN_INSTALL",
+    ];
+    const kept = Object.fromEntries(SET_IN_TESTS.map((name) => [name, process.env[name]]));
+    // A registry that answers nobody but this user — the versions and the archives alike.
+    const WHO = { inAddress: "who:pa%20ss%401", sent: `Basic ${Buffer.from("who:pa ss@1").toString("base64")}` };
+    // What scripted.pkg asks an installer to run: each writes a file into the working directory
+    // (a script runs in node_modules/scripted.pkg).
+    const SCRIPTS = Object.fromEntries(
+        ["preinstall", "install", "postinstall"].map((step) => [step, `echo ran > ../../ran-${step}.txt`]),
+    );
+    // Another host: the archive of far.pkg is there, and what it is asked with.
+    let elsewhere: ReturnType<typeof Bun.serve>;
+    let askedElsewhere: (string | null)[] = [];
 
     beforeAll(async () => {
         root = await fs.mkdtemp(path.join(os.tmpdir(), "installer-test-"));
         const tgz = gzipSync(
             tarOf({ "package/package.json": JSON.stringify({ name: "installed.pkg", version: "1.0.0" }) }),
         );
+        const archiveOf = (name: string) =>
+            gzipSync(tarOf({ "package/package.json": JSON.stringify({ name, version: "1.0.0" }) }));
+        elsewhere = Bun.serve({
+            port: 0,
+            fetch: (request) => {
+                askedElsewhere.push(request.headers.get("authorization"));
+                return new Response(archiveOf("far.pkg"));
+            },
+        });
         server = Bun.serve({
             port: 0,
             fetch: (request) => {
@@ -164,7 +189,30 @@ describe("the installer the manager starts", () => {
                     authorization: request.headers.get("authorization"),
                 });
                 const base = `http://localhost:${server.port}`;
-                const name = url.pathname.match(/^\/pkgs\/((?:installed|renewed)\.pkg)$/)?.[1];
+                if (url.pathname.startsWith("/closed/")) {
+                    if (request.headers.get("authorization") !== WHO.sent)
+                        return new Response("who asks?", { status: 401 });
+                    const closed = url.pathname.match(/^\/closed\/((?:closed|far)\.pkg)$/)?.[1];
+                    if (closed)
+                        return Response.json({
+                            name: closed,
+                            "dist-tags": { latest: "1.0.0" },
+                            versions: {
+                                "1.0.0": {
+                                    name: closed,
+                                    version: "1.0.0",
+                                    dist: {
+                                        tarball:
+                                            closed === "far.pkg"
+                                                ? `http://localhost:${elsewhere.port}/far.pkg-1.0.0.tgz`
+                                                : `${base}/closed/-/closed.pkg-1.0.0.tgz`,
+                                    },
+                                },
+                            },
+                        });
+                    if (url.pathname === "/closed/-/closed.pkg-1.0.0.tgz") return new Response(archiveOf("closed.pkg"));
+                }
+                const name = url.pathname.match(/^\/pkgs\/((?:installed|renewed|scripted)\.pkg)$/)?.[1];
                 if (name)
                     return Response.json({
                         name,
@@ -173,10 +221,23 @@ describe("the installer the manager starts", () => {
                             "1.0.0": {
                                 name,
                                 version: "1.0.0",
+                                ...(name === "scripted.pkg" ? { scripts: SCRIPTS, hasInstallScript: true } : {}),
                                 dist: { tarball: `${base}/tarballs/${name}-1.0.0.tgz` },
                             },
                         },
                     });
+                if (url.pathname === "/tarballs/scripted.pkg-1.0.0.tgz")
+                    return new Response(
+                        gzipSync(
+                            tarOf({
+                                "package/package.json": JSON.stringify({
+                                    name: "scripted.pkg",
+                                    version: "1.0.0",
+                                    scripts: SCRIPTS,
+                                }),
+                            }),
+                        ),
+                    );
                 if (url.pathname === "/tarballs/installed.pkg-1.0.0.tgz") return new Response(tgz);
                 if (url.pathname === "/tarballs/renewed.pkg-1.0.0.tgz")
                     return new Response(
@@ -203,6 +264,7 @@ describe("the installer the manager starts", () => {
     });
     afterAll(async () => {
         server.stop(true);
+        elsewhere.stop(true);
         await fs.rm(root, { recursive: true, force: true }).catch(() => {});
     });
 
@@ -270,6 +332,100 @@ describe("the installer the manager starts", () => {
             renewed = "second";
             expect(await described(path.join(root, `wd-kept-2-${packageManager}`))).toBe("second");
             expect(await fs.readdir(process.env.HOME)).toEqual([]);
+        }, 60_000);
+
+        test(`${packageManager}: the file a lower-case npm_config_userconfig names is not read, whichever spelling the environment has last`, async () => {
+            const file = await usersNpmrc(path.join(root, `lower-${packageManager}`, "npmrc"));
+            // The working directories are named apart by more than the case of a letter: a file
+            // system may not tell `A` from `a`.
+            for (const [first, second, order] of [
+                ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG", "lower-first"],
+                ["NPM_CONFIG_USERCONFIG", "npm_config_userconfig", "upper-first"],
+            ] as const) {
+                delete process.env[first];
+                delete process.env[second];
+                process.env[first] = file;
+                process.env[second] = file;
+                const workingDir = path.join(root, `wd-${order}-${packageManager}`);
+                asked = [];
+                await installPackages(["installed.pkg@1.0.0"], workingDir, packageManager, registry);
+                expect(asked).toEqual(ONLY_THE_PACKAGE);
+            }
+        }, 60_000);
+
+        test(`${packageManager}: a cache the environment names is not used — what is downloaded stays under the working directory`, async () => {
+            const shared = path.join(root, `shared-${packageManager}`);
+            for (const name of ["NPM_CONFIG_CACHE", "npm_config_cache", "BUN_INSTALL_CACHE_DIR", "BUN_INSTALL"]) {
+                process.env[name] = path.join(shared, name);
+            }
+            const described = async (workingDir: string): Promise<string> => {
+                await installPackages(["renewed.pkg@1.0.0"], workingDir, packageManager, registry);
+                const manifest = path.join(workingDir, "node_modules", "renewed.pkg", "package.json");
+                return JSON.parse(await fs.readFile(manifest, "utf-8")).description;
+            };
+            renewed = "first";
+            expect(await described(path.join(root, `wd-cache-1-${packageManager}`))).toBe("first");
+            renewed = "second";
+            expect(await described(path.join(root, `wd-cache-2-${packageManager}`))).toBe("second");
+            expect(await fs.readdir(shared).catch(() => [])).toEqual([]);
+        }, 60_000);
+
+        test(`${packageManager}: a user name and a password in the address of the registry are sent for the versions and for the archive — and to no other host`, async () => {
+            const closed = `http://${WHO.inAddress}@localhost:${server.port}/closed/`;
+            const workingDir = path.join(root, `wd-closed-${packageManager}`);
+            asked = [];
+            await installPackages(["closed.pkg@1.0.0"], workingDir, packageManager, closed);
+            expect(asked).toEqual([
+                { method: "GET", path: "/closed/closed.pkg", authorization: WHO.sent },
+                { method: "GET", path: "/closed/-/closed.pkg-1.0.0.tgz", authorization: WHO.sent },
+            ]);
+            // The registry named without the slash at its end is the same registry.
+            asked = [];
+            await installPackages(
+                ["closed.pkg@1.0.0"],
+                path.join(root, `wd-closed-bare-${packageManager}`),
+                packageManager,
+                closed.slice(0, -1),
+            );
+            expect(asked.map((request) => request.authorization)).toEqual([WHO.sent, WHO.sent]);
+
+            askedElsewhere = [];
+            await installPackages(
+                ["far.pkg@1.0.0"],
+                path.join(root, `wd-far-${packageManager}`),
+                packageManager,
+                closed,
+            );
+            expect(askedElsewhere).toEqual([null]);
+        }, 60_000);
+
+        test(`${packageManager}: the environment of the manager is the installer's — a token named there is sent`, async () => {
+            const name =
+                packageManager === "npm"
+                    ? `npm_config_//localhost:${server.port}/pkgs/:_authToken`
+                    : "NPM_CONFIG_TOKEN";
+            process.env[name] = TOKEN;
+            try {
+                asked = [];
+                await installPackages(
+                    ["installed.pkg@1.0.0"],
+                    path.join(root, `wd-env-${packageManager}`),
+                    packageManager,
+                    registry,
+                );
+                expect(asked).toEqual(
+                    ONLY_THE_PACKAGE.map((request) => ({ ...request, authorization: `Bearer ${TOKEN}` })),
+                );
+            } finally {
+                delete process.env[name];
+            }
+        }, 60_000);
+
+        test(`${packageManager}: nothing a package brings is run — its install scripts stay files`, async () => {
+            const workingDir = path.join(root, `wd-scripted-${packageManager}`);
+            await installPackages(["scripted.pkg@1.0.0"], workingDir, packageManager, registry);
+            expect(await fs.readdir(path.join(workingDir, "node_modules"))).toContain("scripted.pkg");
+            expect((await fs.readdir(workingDir)).filter((name) => name.startsWith("ran-"))).toEqual([]);
         }, 60_000);
 
         test(`${packageManager}: a quote and a space in the name of the directory are a name`, async () => {

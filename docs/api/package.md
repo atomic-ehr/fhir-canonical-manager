@@ -1,283 +1,69 @@
-# Package Manager API
+# Installing packages
 
-Installs and manages NPM packages containing FHIR resources.
+`src/package.ts` is an internal module: the manager calls it when it is initialized and when a
+package is added. Nothing of it is exported from the package entry (`src/index.ts`); it is
+described here for those who read or change the code.
 
-## Import
+## `installPackages(packages, pwd, packageManager, registry, patching?): Promise<void>`
 
-```typescript
-// Internal module - used via CanonicalManager
-// Handles package installation during init()
-```
-
-## Core Functions
-
-### `installPackages(packages, workingDir, registry): Promise<void>`
-
-Installs specified FHIR packages.
+Installs the packages into `<pwd>/node_modules`, each with its dependencies.
 
 ```typescript
 await installPackages(
-  ['hl7.fhir.r4.core@4.0.1'],
-  './fhir-cache',
-  'https://fs.get-ig.org/pkgs/'
+  ["hl7.fhir.us.core@6.1.0"],
+  "/project/.fcm/<cache key>",   // made if it is not there, with a minimal package.json
+  "bun",                          // "bun" | "npm" — required
+  "https://fs.get-ig.org/pkgs/",  // required: the manager gives its `registry` (DEFAULT_REGISTRY when none is configured)
+  { patches, report },            // packageJson patches, applied before dependencies are read
 );
 ```
 
-#### Parameters
-
-```typescript
-packages: string[]       // Package specs (name@version)
-workingDir: string      // Installation directory
-registry?: string       // NPM registry URL
-```
-
-### `detectPackageManager(): 'bun' | 'npm' | undefined`
-
-Detects available package manager.
-
-```typescript
-const pm = detectPackageManager();
-// Returns: 'bun', 'npm', or undefined when neither starts
-```
-
-#### Detection Logic
-
-1. `bun --version` starts → `bun`
-2. otherwise `npm --version` starts → `npm`
-
-The installer is started without a shell and without the user's own configuration
-(`~/.npmrc`, `~/.bunfig.toml`): see "Environment Variables" in
-[cli-reference.md](../cli-reference.md).
-
-## Package Installation
-
-### Package.json Creation
-
-```typescript
-// Creates minimal package.json
-{
-  "name": "fhir-canonical-manager-workspace",
-  "version": "1.0.0",
-  "private": true,
-  "dependencies": {}
-}
-```
-
-### Registry Configuration
-
-#### FHIR Registry
-
-```bash
-# Uses --auth-type=legacy for FHIR registry
-npm install --auth-type=legacy --registry=https://fs.get-ig.org/pkgs/
-```
-
-#### Custom Registry
-
-```bash
-# Standard npm registry
-npm install --registry=https://custom-registry.com/
-```
-
-### Bun Installation
-
-```bash
-# Bun handles registries automatically
-bun add hl7.fhir.r4.core@4.0.1
-```
-
-### NPM Installation
-
-```bash
-# NPM with registry config
-npm install hl7.fhir.r4.core@4.0.1 --registry=...
-```
-
-## Package Specifications
-
-### Format
-
-```typescript
-// Package@version
-'hl7.fhir.r4.core@4.0.1'
-'hl7.fhir.us.core@6.1.0'
-'@custom/profiles@1.0.0'
-
-// Latest version
-'hl7.fhir.r4.core@latest'
-'hl7.fhir.r4.core'  // Implies @latest
-```
-
-### Scoped Packages
-
-```typescript
-// NPM scoped packages
-'@organization/package@1.0.0'
-'@hl7/fhir-extensions@1.0.0'
-```
-
-## Error Handling
-
-### Installation Failures
-
-```typescript
-try {
-  await installPackages(packages, workingDir, registry);
-} catch (error) {
-  if (error.message.includes('ENOTFOUND')) {
-    // Registry unreachable
-  } else if (error.message.includes('E404')) {
-    // Package not found
-  } else if (error.message.includes('EACCES')) {
-    // Permission denied
-  }
-}
-```
-
-### Common Issues
-
-1. **Registry auth**: FHIR registry needs `--auth-type=legacy`
-2. **Network proxy**: Configure npm/bun proxy settings
-3. **Disk space**: Ensure sufficient space for packages
-4. **Permissions**: Write access to working directory
-
-## Package Structure
-
-### Expected Layout
-
-```
-node_modules/
-└── hl7.fhir.r4.core/
-    ├── package.json
-    └── package/
-        ├── .index.json    # Required
-        ├── StructureDefinition-Patient.json
-        ├── ValueSet-observation-status.json
-        └── ... (other resources)
-```
-
-### Package Validation
-
-```typescript
-function isValidFhirPackage(packagePath: string): boolean {
-  // Must have .index.json
-  const indexPath = path.join(packagePath, 'package', '.index.json');
-  return fs.existsSync(indexPath);
-}
-```
-
-## Usage Examples
-
-### Basic Installation
-
-```typescript
-// Install single package
-await installPackages(
-  ['hl7.fhir.r4.core@4.0.1'],
-  './fhir-cache'
-);
-```
-
-### Multiple Packages
-
-```typescript
-// Install multiple packages
-await installPackages(
-  [
-    'hl7.fhir.r4.core@4.0.1',
-    'hl7.fhir.us.core@6.1.0',
-    'hl7.fhir.uv.ips@1.1.0'
-  ],
-  './fhir-cache'
-);
-```
-
-### Custom Registry
-
-```typescript
-// Use custom registry
-await installPackages(
-  packages,
-  workingDir,
-  'https://internal-registry.company.com/'
-);
-```
-
-## Registry Configuration
-
-### FHIR Registry
-
-Default: `https://fs.get-ig.org/pkgs/`
-
-Features:
-- Official FHIR packages
-- No authentication required
-- Uses `--auth-type=legacy`
-
-### NPM Registry
-
-Alternative: `https://registry.npmjs.org/`
-
-Features:
-- Standard NPM packages
-- May require authentication
-- Larger selection
-
-### Corporate Registry
-
-```typescript
-// Behind firewall
-await installPackages(
-  packages,
-  workingDir,
-  'https://nexus.company.com/repository/npm/'
-);
-```
-
-## Performance
-
-### Installation Time
-
-- **Single package**: 5-30 seconds
-- **Multiple packages**: 10-60 seconds
-- **Cached packages**: <1 second
-
-### Optimization Tips
-
-1. **Use lock files**: Speeds up resolution
-2. **Local cache**: npm/bun cache packages
-3. **Parallel install**: Bun installs in parallel
-4. **Exact versions**: Avoid version resolution
-
-## Package Manager Comparison
-
-### Bun
-
-Advantages:
-- Faster installation
-- Binary lockfile
-- Automatic registry handling
-- Built-in TypeScript support
-
-### NPM
-
-Advantages:
-- Universal availability
-- Mature ecosystem
-- Detailed logging
-- Proxy support
-
-## Implementation Details
-
-- **Location**: `src/package/`
-- **Child Process**: Uses `child_process.exec`
-- **Working Directory**: Creates if not exists
-- **Package.json**: Auto-generated if missing
-
-## Security Considerations
-
-1. **Registry validation**: Verify registry URL
-2. **Package verification**: Check package signatures
-3. **Dependency audit**: Run security audits
-4. **Network security**: Use HTTPS registries
-5. **Access control**: Limit write permissions
+| Argument | |
+|----------|---|
+| `packages` | References as the installer takes them: `name@version`, `name`, a path to an archive. The manager has already replaced an address by the archive it downloaded and a tag by its version ([cache.md](../cache.md)) |
+| `pwd` | The directory the packages go under. The installer is started in it |
+| `packageManager` | `"bun"` or `"npm"` (`PACKAGE_MANAGERS`) |
+| `registry` | Given to the installer as `--registry=<address>` |
+| `patching` | `packageJson` patches and where they report. A patched `dependencies` decides what is installed next |
+
+One package is installed at a time (`bun add <ref>` / `npm add <ref>`), then its `package.json`
+is read from `node_modules` and its dependencies are installed the same way: some registries do
+not list dependencies in what they answer about a package. A version named in `packages` wins
+over the version a dependency asks for. A package already installed in this call is not
+installed again, so a circle of dependencies ends.
+
+### Errors
+
+| Code | When |
+|------|------|
+| `INVALID_PACKAGE_REF` | A reference that is not a name, a name with a version, an address or a path |
+| `INSTALL_FAILED` | The installer ended with an error. `cause` is what it said, with every address written without user name, password and query |
+| `PACKAGE_INVALID` | The `package.json` of an installed package cannot be read, or a patch failed on it |
+
+Nothing is printed.
+
+## `detectPackageManager(): "bun" | "npm" | undefined`
+
+The first of `PACKAGE_MANAGERS` (`["bun", "npm"]`) whose `--version` starts; `undefined` when
+neither does. The manager calls it when `Config.packageManager` is left out and fails with
+`NO_PACKAGE_MANAGER` on `undefined`. A `packageManager` that is given and is not one of the two
+is `INVALID_CONFIG`.
+
+## How the installer is started
+
+With a list of arguments and no shell (`execFile`), in `pwd`, with the environment of the
+process — and without the user's own files (`~/.npmrc`, `~/.bunfig.toml`, the file
+`userconfig` names), with its cache under `pwd`, and npm with `--ignore-scripts` (bun runs no
+script of a package). What is set for each installer, what a
+registry is told about who asks and what is not:
+["Environment Variables" in cli-reference.md](../cli-reference.md#environment-variables);
+why: [implementation.md](../implementation.md#security-considerations).
+
+Its output is kept up to `INSTALLER_OUTPUT_LIMIT` (10 MB); more than that ends the install with
+`INSTALL_FAILED`.
+
+## `readPatchedPackageJson(packagePath, patches, report)`
+
+The `package.json` of an installed package with the `packageJson` patches applied; `undefined`
+when the file is not there. The scan applies the same patches again when the package is
+indexed — a patch is a pure function of the manifest.

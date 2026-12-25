@@ -336,25 +336,45 @@ const testDir = path.join(process.cwd(), "tmp", "test-" + Date.now());
 
 ## Security Considerations
 
-### The installer is started without a shell and without the user's configuration
-**Location:** `installSinglePackage` in [src/package.ts](../src/package.ts)
+### The installer is started without a shell and without the user's files
+**Location:** `INSTALLERS`, `installSinglePackage` in [src/package.ts](../src/package.ts)
 
 `bun add` / `npm add` is started with a list of arguments (`execFile`), so nothing in a package
 reference, a path or a registry address is read as a command. Its environment is the manager's
-own with three values replaced — the same for bun and for npm:
+own — a proxy, a certificate, a token named there reach it — and per installer:
 
 ```typescript
-const installerEnv = (pwd: string): NodeJS.ProcessEnv => ({
-    ...process.env,
-    HOME: pwd,                      // ~/.npmrc, ~/.bunfig.toml; the installer's own cache
-    XDG_CONFIG_HOME: pwd,           // bun reads .bunfig.toml from there too
-    NPM_CONFIG_USERCONFIG: devNull, // the file this variable names
-});
+const INSTALLERS = {
+    bun: {
+        args: () => ["add"],
+        env: (pwd) => ({
+            XDG_CONFIG_HOME: pwd,           // .bunfig.toml
+            NPM_CONFIG_USERCONFIG: devNull, // bun reads the file this names instead of ~/.npmrc
+            BUN_INSTALL_CACHE_DIR: Path.join(pwd, ".bun", "install", "cache"),
+        }),
+    },
+    npm: {
+        // flags: npm takes a setting of the environment in either spelling and the last wins
+        args: (pwd) => ["add", "--no-audit", "--no-update-notifier", "--ignore-scripts",
+                        `--userconfig=${devNull}`, `--cache=${Path.join(pwd, ".npm")}`],
+        env: (_pwd, registry) => npmCredentials(registry),
+    },
+};
 ```
 
-So the registry asked is the one the manager was given, and a token the user keeps for that
-host is not sent to it. npm is also started with `--no-audit --no-update-notifier`: it asks
-for the package and for nothing else.
+So the registry asked is the one the manager was given, a token the user keeps in a file for
+that host is not sent to it, and what an installer downloaded is kept under the working
+directory whatever cache the environment names. npm asks for the package and for nothing else
+(no advisories, no look for a newer npm) and runs no script a package brings (`--ignore-scripts`;
+bun runs none): a FHIR package is files. npm's global configuration (`<prefix>/etc/npmrc`, or
+the file `globalconfig` names) is still read — it is the machine's, not the user's.
+
+A user name and a password in the address of the registry are sent by the manager and by bun
+with every request to that host. npm sends them with the request for the versions only, so the
+manager names them for the registry in npm's environment (`npm_config_//host/path/:_auth`,
+`npmCredentials`; npm looks a name up with and without the slash at its end): then npm sends them for the archive too, and to no other host. What a
+registry is told and what is not: "Environment Variables" in
+[cli-reference.md](./cli-reference.md#environment-variables).
 
 ### Input Validation
 - Canonical URLs are validated as strings

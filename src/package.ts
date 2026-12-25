@@ -8,7 +8,7 @@ import * as afs from "node:fs/promises";
 import { devNull } from "node:os";
 import * as Path from "node:path";
 import { promisify } from "node:util";
-import { addressWithoutCredentials, namedReference, textWithoutCredentials } from "./cache.js";
+import { addressWithoutCredentials, basicCredentials, namedReference, textWithoutCredentials } from "./cache.js";
 import { FcmError } from "./errors.js";
 import { ensureDir, fileExists } from "./fs/index.js";
 import { isAddressSpec, isValidPackageRef } from "./manager/package-spec.js";
@@ -20,8 +20,11 @@ const execFileAsync = promisify(execFile);
 /** How much an installer may print before it is stopped. */
 const INSTALLER_OUTPUT_LIMIT = 10 * 1024 * 1024;
 
+/** The installers a manager can start, in the order they are looked for. */
+export const PACKAGE_MANAGERS: readonly PackageManager[] = ["bun", "npm"];
+
 export const detectPackageManager = (): PackageManager | undefined => {
-    for (const candidate of ["bun", "npm"] as const) {
+    for (const candidate of PACKAGE_MANAGERS) {
         try {
             execFileSync(candidate, ["--version"], { stdio: "ignore" });
             return candidate;
@@ -104,8 +107,7 @@ export const readPatchedPackageJson = async (
 // The registry as the command line holds it — as it was given — is replaced by where it
 // points: a password with a space in it is not an address a text could be searched for
 // (textWithoutCredentials takes an address up to the space).
-const withoutRegistryAsGiven = (text: string, registry?: string): string => {
-    if (!registry) return text;
+const withoutRegistryAsGiven = (text: string, registry: string): string => {
     let named: string;
     try {
         named = addressWithoutCredentials(new URL(registry));
@@ -115,38 +117,65 @@ const withoutRegistryAsGiven = (text: string, registry?: string): string => {
     return text.replaceAll(registry, named);
 };
 
-// What the installer is started with. Its arguments are a list and there is no shell, so
-// nothing in a name, a path or a registry is read as a command. Its environment is the
-// manager's own, except that the user's own configuration is not read — ~/.npmrc and the
-// file NPM_CONFIG_USERCONFIG names (npm and bun), ~/.bunfig.toml and the one under
-// XDG_CONFIG_HOME (bun): the registry asked is the one the manager was given, and a token
-// the user keeps for that host is not sent to it. npm is also told to ask for the package
-// only — no advisories, no look for a newer npm.
-const installerEnv = (pwd: string): NodeJS.ProcessEnv => ({
-    ...process.env,
-    HOME: pwd,
-    XDG_CONFIG_HOME: pwd,
-    NPM_CONFIG_USERCONFIG: devNull,
-});
-
-const INSTALLER_ARGS: Record<PackageManager, string[]> = {
-    bun: ["add"],
-    npm: ["add", "--no-audit", "--no-update-notifier"],
+// A user name and a password in the address of the registry: the manager and bun send them
+// to the registry with every request, the archive of a package included. npm sends them
+// with the request for the versions only, so it is given them for the registry by name
+// (`//host/path:_auth`) — then it sends them for the archive too, to that host and no other.
+const npmCredentials = (registry: string): NodeJS.ProcessEnv => {
+    const url = new URL(registry);
+    const who = basicCredentials(url);
+    return who === undefined ? {} : { [`npm_config_//${url.host}${url.pathname}:_auth`]: who };
 };
 
-/**
- * Install a single package using the package manager
- */
+// What each installer is started with. Its arguments are a list and there is no shell, so
+// nothing in a name, a path or a registry is read as a command. Its environment is the
+// manager's own — a proxy, a certificate, a token named there reach the installer — but
+// the user's own files do not: ~/.npmrc, ~/.bunfig.toml and the file `userconfig` names.
+// Each of these is closed by its own setting below.
+// The registry asked is the one the manager was given, and a token the user keeps in a file
+// for that host is not sent to it. What an installer downloaded is kept under the working
+// directory, whatever cache the environment names: another working directory asks the
+// registry itself.
+//
+// bun looks for .bunfig.toml in XDG_CONFIG_HOME and in the home directory only without it,
+// and reads the file NPM_CONFIG_USERCONFIG names (in that spelling) instead of ~/.npmrc.
+// npm reads a setting from the environment in either case of its name and the last one
+// there wins, so what must hold for npm is a flag. npm is also told to ask for the package
+// only — no advisories, no look for a newer npm — and to run nothing a package brings:
+// a FHIR package is files, and bun runs no script of a package it installs either.
+type Installer = { args(pwd: string): string[]; env(pwd: string, registry: string): NodeJS.ProcessEnv };
+const INSTALLERS: Record<PackageManager, Installer> = {
+    bun: {
+        args: () => ["add"],
+        env: (pwd) => ({
+            XDG_CONFIG_HOME: pwd,
+            NPM_CONFIG_USERCONFIG: devNull,
+            BUN_INSTALL_CACHE_DIR: Path.join(pwd, ".bun", "install", "cache"),
+        }),
+    },
+    npm: {
+        args: (pwd) => [
+            "add",
+            "--no-audit",
+            "--no-update-notifier",
+            "--ignore-scripts",
+            `--userconfig=${devNull}`,
+            `--cache=${Path.join(pwd, ".npm")}`,
+        ],
+        env: (_pwd, registry) => npmCredentials(registry),
+    },
+};
+
 const installSinglePackage = async (
     pkg: string,
     pwd: string,
     packageManager: PackageManager,
-    registry?: string,
+    registry: string,
 ): Promise<void> => {
-    const args = [...INSTALLER_ARGS[packageManager], pkg, ...(registry ? [`--registry=${registry}`] : [])];
-    await execFileAsync(packageManager, args, {
+    const installer = INSTALLERS[packageManager];
+    await execFileAsync(packageManager, [...installer.args(pwd), pkg, `--registry=${registry}`], {
         cwd: pwd,
-        env: installerEnv(pwd),
+        env: { ...process.env, ...installer.env(pwd, registry) },
         maxBuffer: INSTALLER_OUTPUT_LIMIT,
     });
 };
@@ -155,7 +184,7 @@ export const installPackages = async (
     packages: string[],
     pwd: string,
     packageManager: PackageManager,
-    registry?: string,
+    registry: string,
     /** `packageJson` patches applied to each installed manifest before its dependencies are
      *  enumerated — this is what lets a patch redirect a transitive dependency version.
      *  A redirect only takes effect while the package is not installed yet: `installed` is

@@ -187,8 +187,11 @@ const CHOICE_SEVERAL = new Set(["newest", "error", "errorIfDifferent"]);
 
 /** `Config.choice` as it is used, or INVALID_CONFIG: a misspelt mode is not the default. */
 export function checkedChoice(choice: ChoiceConfig | undefined): Required<ChoiceConfig> {
-    const outsideContext = choice?.outsideContext ?? "loaded";
-    const several = choice?.several ?? "newest";
+    if (choice !== undefined && (choice === null || typeof choice !== "object")) {
+        throw new FcmError("INVALID_CONFIG", `choice is an object, not ${JSON.stringify(choice)}`);
+    }
+    const outsideContext = choice?.outsideContext === undefined ? "loaded" : choice.outsideContext;
+    const several = choice?.several === undefined ? "newest" : choice.several;
     if (!CHOICE_OUTSIDE.has(outsideContext)) {
         throw new FcmError(
             "INVALID_CONFIG",

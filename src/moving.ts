@@ -10,7 +10,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as afs from "node:fs/promises";
 import * as Path from "node:path";
-import { addressWithoutCredentials, MOVING_DIR, registryUrl, saidWithoutCredentials } from "./cache.js";
+import {
+    addressWithoutCredentials,
+    basicCredentials,
+    MOVING_DIR,
+    registryUrl,
+    saidWithoutCredentials,
+} from "./cache.js";
 import { FcmError, isMissingFile } from "./errors.js";
 import { PACKAGE_VERSION } from "./manager/package-spec.js";
 
@@ -93,23 +99,14 @@ export const noteTag = (
 ): Promise<void> =>
     writeAnswer(tagFile(workingDir, registry, name, tag), { tag: tagNamed(registry, name, tag), version });
 
-// A user name and a password are written into an address percent-encoded. They are decoded
-// the way a fetch decodes them: a `%` that is not followed by two hex digits is a `%`
-// (decodeURIComponent throws on it).
-const percentDecoded = (text: string): Buffer =>
-    Buffer.from(
-        text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
-        "latin1",
-    );
-
 // A user name and a password in an address are sent as a header: the address asked has none
 // (a fetch of Node refuses one that has).
 const requestOf = (address: URL): { href: string; headers: Record<string, string> } => {
     const url = new URL(address);
     const headers: Record<string, string> = {};
-    if (url.username || url.password) {
-        const who = Buffer.concat([percentDecoded(url.username), Buffer.from(":"), percentDecoded(url.password)]);
-        headers.Authorization = `Basic ${who.toString("base64")}`;
+    const who = basicCredentials(url);
+    if (who !== undefined) {
+        headers.Authorization = `Basic ${who}`;
         url.username = "";
         url.password = "";
     }

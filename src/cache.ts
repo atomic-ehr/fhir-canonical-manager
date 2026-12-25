@@ -75,6 +75,26 @@ export const namedReference = (reference: string): string => {
 export const saidWithoutCredentials = (error: unknown): Error =>
     new Error(textWithoutCredentials(error instanceof Error ? error.message : String(error)));
 
+// A user name and a password are written into an address percent-encoded. They are decoded
+// the way a fetch decodes them: a `%` that is not followed by two hex digits is a `%`
+// (decodeURIComponent throws on it).
+const percentDecoded = (text: string): Buffer =>
+    Buffer.from(
+        text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+        "latin1",
+    );
+
+/** The user name and the password of an address as a Basic authorization holds them
+ *  (base64 of `user:password`), or undefined when the address has neither. */
+export const basicCredentials = (address: URL): string | undefined =>
+    address.username || address.password
+        ? Buffer.concat([
+              percentDecoded(address.username),
+              Buffer.from(":"),
+              percentDecoded(address.password),
+          ]).toString("base64")
+        : undefined;
+
 /** True when an address holds who asks, or may: a user name, a password, a query, a fragment. */
 export const addressNamesWhoAsks = (address: URL): boolean =>
     address.username !== "" || address.password !== "" || address.search !== "" || address.hash !== "";

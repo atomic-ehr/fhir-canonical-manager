@@ -17,16 +17,36 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   shipped index and as `"regenerate"` without one); left out it is the exported
   `DEFAULT_PACKAGE_INDEX`. The manager prints nothing about its options any more.
 
-- **Breaking for a setup that relied on it: npm no longer reads the user's `~/.npmrc`.** The
-  installer (`bun add` / `npm add`) was started through a shell from one string, and only bun was
-  kept from the user's configuration. With `packageManager: "npm"` every request to the registry
-  the manager was given carried the token the user keeps for that host in `~/.npmrc`, and npm
-  also asked that registry for its advisories and for a newer npm. Now both are started the same
-  way: a list of arguments and no shell, `HOME` and `XDG_CONFIG_HOME` set to the working
-  directory and `NPM_CONFIG_USERCONFIG` to the null device (bun read `~/.bunfig.toml` from
-  `XDG_CONFIG_HOME` before), npm with `--no-audit --no-update-notifier`. A registry that needs a
-  token gets it in its address (`https://user:token@host/…`). npm now keeps what it downloaded
-  under the working directory, as bun did.
+- **Breaking for a setup that relied on it: the installer no longer reads the user's files.**
+  The installer (`bun add` / `npm add`) was started through a shell from one string, and only bun
+  was kept from the user's configuration. With `packageManager: "npm"` every request to the
+  registry the manager was given carried the token the user keeps for that host in `~/.npmrc`,
+  and npm also asked that registry for its advisories and for a newer npm; bun read
+  `~/.bunfig.toml` from `XDG_CONFIG_HOME`. Now both are started the same way, with a list of
+  arguments and no shell, and neither reads `~/.npmrc`, `~/.bunfig.toml` or the file `userconfig`
+  names (in either spelling of the variable — for npm it is a flag now, because the last
+  spelling in the environment won). What an installer downloaded is kept under the working
+  directory, whatever cache the environment names. npm is started with
+  `--no-audit --no-update-notifier --ignore-scripts`: it ran the install scripts of a package it
+  installed (bun runs none), so a package of a registry could run a command on the machine.
+
+  What still reaches the installer is the environment of the process: a proxy, a certificate,
+  and a token named there (`npm_config_//host/path/:_authToken` for npm, `NPM_CONFIG_TOKEN` for
+  bun). That is where a token kept in `~/.npmrc` goes. npm still reads its global configuration
+  (`<prefix>/etc/npmrc`, or the file `globalconfig` names in the environment): the file of the
+  machine, not of the user. A user name and a password in the address
+  of the registry (`https://user:password@host/…`) are sent as `Basic` by the manager, by bun
+  and by npm, for the versions of a package and for its archive, to that host and no other —
+  npm used to send them for the versions only, so a registry that closes its archives answered
+  401. Two limits, in [docs/cli-reference.md](docs/cli-reference.md#environment-variables): the
+  manager's own requests (a tag, an address) carry what the address holds and not a token of the
+  environment, and `fcm init --registry` writes the address as given into `package.json`.
+
+- **A `null` or a name that is not one is `INVALID_CONFIG`, for `packageIndex`, `choice` and
+  `packageManager`.** The default is for an option left out. `packageIndex: null` and
+  `choice: null` were taken as the default; `packageManager: "yarn"` made a manager that failed
+  with a `TypeError` at the first install. `PACKAGE_MANAGERS` (`src/package.ts`) lists the
+  installers.
 
 ## 0.3.0
 

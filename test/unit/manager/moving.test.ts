@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { createCanonicalManager } from "../../../src";
-import { registryWithSlash, saidWithoutCredentials } from "../../../src/cache";
+import { basicCredentials, registryWithSlash, saidWithoutCredentials } from "../../../src/cache";
 import { initCommand } from "../../../src/cli/init";
 import { installPackages } from "../../../src/package";
 import type { Config } from "../../../src/types";
@@ -710,6 +710,14 @@ describe("a package named by an address or by a tag", () => {
             expect(said.message).toBe("connect to http://r.test/a refused");
             expect(Object.keys(said)).toEqual([]);
             expect(saidWithoutCredentials("http://r.test/a?token=s3cret").message).toBe("http://r.test/a");
+        });
+
+        test("who asks, as an address names it: a user name, a password, either alone — read out of percents", () => {
+            const base64 = (text: string): string => Buffer.from(text).toString("base64");
+            expect(basicCredentials(new URL("http://who:pa%20ss%401@r.test/"))).toBe(base64("who:pa ss@1"));
+            expect(basicCredentials(new URL("http://who@r.test/"))).toBe(base64("who:"));
+            expect(basicCredentials(new URL("http://:only@r.test/"))).toBe(base64(":only"));
+            expect(basicCredentials(new URL("http://r.test/?token=x"))).toBeUndefined();
         });
 
         test("a dependency an installed package names by what is not a reference: the installer does not show it", async () => {

@@ -38,7 +38,7 @@ import {
     versionOfTag,
     versionOfTagNoted,
 } from "../moving.js";
-import { detectPackageManager, installPackages, readPatchedPackageJson } from "../package.js";
+import { detectPackageManager, installPackages, PACKAGE_MANAGERS, readPatchedPackageJson } from "../package.js";
 import { applyPatches } from "../patches.js";
 import {
     type Choice,
@@ -61,6 +61,7 @@ import type {
     PackageIndexMode,
     PackageInfo,
     PackageJson,
+    PackageManager,
     PackageName,
     PackagePatch,
     Patches,
@@ -104,7 +105,7 @@ const refuseRemovedOptions = (config: Config): void => {
 
 /** `Config.packageIndex` as it is used, or INVALID_CONFIG: a misspelt mode is not the default. */
 const checkedPackageIndex = (given: PackageIndexMode | undefined): PackageIndexMode => {
-    const mode = given ?? DEFAULT_PACKAGE_INDEX;
+    const mode = given === undefined ? DEFAULT_PACKAGE_INDEX : given;
     if (!PACKAGE_INDEX_MODES.has(mode)) {
         throw new FcmError(
             "INVALID_CONFIG",
@@ -112,6 +113,22 @@ const checkedPackageIndex = (given: PackageIndexMode | undefined): PackageIndexM
         );
     }
     return mode;
+};
+
+/** `Config.packageManager` as it is used — the one named, or the first that is installed —
+ *  or an error: a name that is not an installer is not looked for another one instead. */
+const checkedPackageManager = (given: PackageManager | undefined): PackageManager => {
+    if (given !== undefined && !PACKAGE_MANAGERS.includes(given)) {
+        throw new FcmError("INVALID_CONFIG", `packageManager is "bun" or "npm", not ${JSON.stringify(given)}`);
+    }
+    const packageManager = given ?? detectPackageManager();
+    if (!packageManager) {
+        throw new FcmError(
+            "NO_PACKAGE_MANAGER",
+            "No package manager found. Please install bun or npm, or set Config.packageManager.",
+        );
+    }
+    return packageManager;
 };
 
 /** A diagnostics sink plus the backing entries array exposed via `report()`. */
@@ -361,13 +378,7 @@ export const createCanonicalManager = (config: Config): CanonicalManager => {
     const tags = new Map<string, string>();
     // What was asked of the network and is not written down yet (settleMoving, noteWhatMoved).
     const unwritten = new Set<string>();
-    const packageManager = config.packageManager ?? detectPackageManager();
-    if (!packageManager) {
-        throw new FcmError(
-            "NO_PACKAGE_MANAGER",
-            "No package manager found. Please install bun or npm, or set Config.packageManager.",
-        );
-    }
+    const packageManager = checkedPackageManager(config.packageManager);
     const getCacheKeyPackages = () => {
         const localParts = Array.from(localPackages.values()).map((entry) => {
             if (!entry.read) {

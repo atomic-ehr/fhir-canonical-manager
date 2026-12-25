@@ -338,17 +338,47 @@ calls `run(args)` or a command and gets what a user gets.
 
 ## Environment Variables
 
-The CLI reads none. Three are set for the installer the manager starts (`bun add` or `npm add`,
-started without a shell), so that it does not read the user's own configuration:
+The CLI reads none. The installer the manager starts (`bun add` or `npm add`, with a list of
+arguments and no shell) gets the environment of the process, with this replaced so that it does
+not read the user's own files and keeps what it downloaded under the working directory:
 
-| Variable | Set to | So that |
-|----------|--------|---------|
-| `HOME` | the working directory | `~/.npmrc` and `~/.bunfig.toml` are not read, and what the installer downloaded is kept under the working directory |
-| `XDG_CONFIG_HOME` | the working directory | bun does not read `.bunfig.toml` from there |
-| `NPM_CONFIG_USERCONFIG` | the null device | the file this variable names is not read |
+| Installer | Given | So that |
+|-----------|-------|---------|
+| bun | `XDG_CONFIG_HOME` = the working directory | `.bunfig.toml` is not read, from there or from the home |
+| bun | `NPM_CONFIG_USERCONFIG` = the null device | `~/.npmrc` and the file this variable names are not read (bun reads it in this spelling) |
+| bun | `BUN_INSTALL_CACHE_DIR` = `<working directory>/.bun/install/cache` | a cache the environment names (`BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`) is not used |
+| npm | `--userconfig=<the null device>` | `~/.npmrc` and the file `NPM_CONFIG_USERCONFIG` / `npm_config_userconfig` names are not read: npm takes either spelling and the last one in the environment wins, a flag wins over both |
+| npm | `--cache=<working directory>/.npm` | a cache the environment names is not used |
+| npm | `--no-audit --no-update-notifier` | the registry is asked for the package and for nothing else |
+| npm | `--ignore-scripts` | nothing a package brings is run: npm would run its install scripts (bun runs none) |
 
-The registry asked is the one the manager was given, and a token the user keeps for that host is
-not sent to it. A registry that needs one gets it in its address (`https://user:token@host/…`).
+So the registry asked is the one the manager was given, and a token the user keeps in a file for
+that host is not sent to it. Everything else in the environment reaches the installer: a proxy
+(`HTTPS_PROXY`), a certificate (`NODE_EXTRA_CA_CERTS`), and a token named there. npm also reads
+its global configuration — `<prefix>/etc/npmrc`, or the file `globalconfig` names in the
+environment: that is the file of the machine, not of the user, and it is not closed (a flag does
+not win over the variable there).
+
+**A registry that needs to know who asks.**
+
+| Given as | Who sends it |
+|----------|--------------|
+| a user name and a password in the address, `https://user:password@host/pkgs/` | the manager (asking for a tag or an address), bun and npm, as `Basic`, for the versions of a package and for its archive — to that host and no other. npm sends them for the archive because the manager names them for the registry in its environment (`npm_config_//host/pkgs/:_auth`) |
+| a token in the environment: `npm_config_//host/pkgs/:_authToken` for npm, `NPM_CONFIG_TOKEN` for bun | the installer only, as `Bearer` |
+
+A password without a user name (`https://:secret@host/`) is `Basic` with an empty name from the
+manager and npm; bun 1.5 sends it as `Bearer secret`.
+
+Two limits. The manager's own requests carry what the address holds and not a token of the
+environment: with a registry that takes a token only, name the exact version of a package
+(`name@1.2.3`) — a tag (`name`, `name@latest`) is asked by the manager and fails with
+`INSTALL_FAILED` (`HTTP 401`). And `fcm init --registry <address>` writes the address as given
+into `package.json`, with a warning when it holds a user name, a password or a query: keep such
+an address out of a file that is committed and give it as `Config.registry`.
+
+Not run on Windows: the tests run on Linux and macOS. There npm is `npm.cmd`, and Node's
+documentation says a `.cmd` file is not started without a shell — so expect only bun to be
+found there.
 
 ## File System Usage
 

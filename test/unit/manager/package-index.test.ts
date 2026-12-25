@@ -46,6 +46,28 @@ describe("packageIndex config resolution", () => {
         }
     });
 
+    test("the default is for an option left out: null and a name that is not one are INVALID_CONFIG", () => {
+        const withOption = (option: Record<string, unknown>) => () =>
+            createCanonicalManager({ packages: [], workingDir, ...option } as Config);
+        const refused: [Record<string, unknown>, string][] = [
+            [{ packageIndex: null }, 'packageIndex is "use", "recover" or "regenerate", not null'],
+            [{ choice: null }, "choice is an object, not null"],
+            [{ choice: "newest" }, 'choice is an object, not "newest"'],
+            [{ choice: { several: null } }, 'choice.several is "newest", "error" or "errorIfDifferent", not null'],
+            [{ choice: { outsideContext: null } }, 'choice.outsideContext is "loaded" or "error", not null'],
+            [{ packageManager: null }, 'packageManager is "bun" or "npm", not null'],
+            [{ packageManager: "yarn" }, 'packageManager is "bun" or "npm", not "yarn"'],
+        ];
+        for (const [option, message] of refused) {
+            expect(withOption(option)).toThrow(message);
+            expect(isFcmError(caught(withOption(option)), "INVALID_CONFIG")).toBe(true);
+        }
+        for (const option of [{ packageIndex: undefined }, { choice: undefined }, { packageManager: undefined }]) {
+            expect(withOption(option)).not.toThrow();
+        }
+        expect(withOption({ choice: {}, packageManager: "npm" })).not.toThrow();
+    });
+
     test("an option that was removed is INVALID_CONFIG with what to give instead, not dropped without a word", () => {
         const withOption = (option: Record<string, unknown>) => () =>
             createCanonicalManager({ packages: [], workingDir, ...option } as Config);
