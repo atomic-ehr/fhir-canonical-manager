@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.4.0
 
 - **Breaking: what was deprecated is removed.** `CanonicalManager` and `ReferenceManager` are no
   longer functions: the manager is made with `createCanonicalManager(config)`, the reference
