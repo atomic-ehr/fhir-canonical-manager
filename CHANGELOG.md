@@ -2,6 +2,14 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
+## Unreleased
+
+- **Inside only: the manager is functions over one state.** `createCanonicalManager` no longer holds
+  its functions in a closure of 1200 lines: what a manager was given, what it holds and what changes
+  is one object (`createManagerState(config)`), and each function takes it as its first argument.
+  Nothing a caller sees is different: the exports and their types are the same, and so is what the
+  manager does.
+
 ## 0.4.0
 
 - **Breaking: what was deprecated is removed.** `CanonicalManager` and `ReferenceManager` are no
