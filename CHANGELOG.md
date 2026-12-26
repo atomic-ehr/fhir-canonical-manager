@@ -2,7 +2,7 @@
 
 Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md).
 
-## Unreleased
+## 0.4.1
 
 - **Inside only: the manager is functions over one state, in twelve files by topic.**
   `createCanonicalManager` no longer holds its functions in a closure of 1200 lines: what a manager
