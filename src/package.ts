@@ -141,12 +141,15 @@ const npmCredentials = (registry: string): NodeJS.ProcessEnv => {
 // and reads the file NPM_CONFIG_USERCONFIG names (in that spelling) instead of ~/.npmrc.
 // npm reads a setting from the environment in either case of its name and the last one
 // there wins, so what must hold for npm is a flag. npm is also told to ask for the package
-// only — no advisories, no look for a newer npm — and to run nothing a package brings:
-// a FHIR package is files, and bun runs no script of a package it installs either.
+// only — no advisories, no look for a newer npm.
+//
+// Neither runs a script (`--ignore-scripts`): a FHIR package is files. Without the flag npm
+// runs the install scripts of the package it installs, and bun those of the package.json of
+// the working directory (and, as it documents, of the dependencies on its list of trusted ones).
 type Installer = { args(pwd: string): string[]; env(pwd: string, registry: string): NodeJS.ProcessEnv };
 const INSTALLERS: Record<PackageManager, Installer> = {
     bun: {
-        args: () => ["add"],
+        args: () => ["add", "--ignore-scripts"],
         env: (pwd) => ({
             XDG_CONFIG_HOME: pwd,
             NPM_CONFIG_USERCONFIG: devNull,

@@ -26,15 +26,17 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
   arguments and no shell, and neither reads `~/.npmrc`, `~/.bunfig.toml` or the file `userconfig`
   names (in either spelling of the variable — for npm it is a flag now, because the last
   spelling in the environment won). What an installer downloaded is kept under the working
-  directory, whatever cache the environment names. npm is started with
-  `--no-audit --no-update-notifier --ignore-scripts`: it ran the install scripts of a package it
-  installed (bun runs none), so a package of a registry could run a command on the machine.
+  directory, whatever cache the environment names. Both are started with `--ignore-scripts`:
+  npm ran the install scripts of a package it installed, so a package of a registry could run a
+  command on the machine, and bun ran those of the `package.json` of the working directory (its
+  flag also covers the dependencies on bun's list of trusted ones). npm is also started with
+  `--no-audit --no-update-notifier`.
 
   What still reaches the installer is the environment of the process: a proxy, a certificate,
   and a token named there (`npm_config_//host/path/:_authToken` for npm, `NPM_CONFIG_TOKEN` for
-  bun). That is where a token kept in `~/.npmrc` goes. npm still reads its global configuration
-  (`<prefix>/etc/npmrc`, or the file `globalconfig` names in the environment): the file of the
-  machine, not of the user. A user name and a password in the address
+  bun). That is where a token kept in `~/.npmrc` goes. npm's global configuration stays as it
+  is (`<prefix>/etc/npmrc`, or whatever file `globalconfig` names in the environment) and may
+  name who asks too: the manager does not close it. A user name and a password in the address
   of the registry (`https://user:password@host/…`) are sent as `Basic` by the manager, by bun
   and by npm, for the versions of a package and for its archive, to that host and no other —
   npm used to send them for the versions only, so a registry that closes its archives answered
@@ -44,7 +46,8 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
 
 - **A `null` or a name that is not one is `INVALID_CONFIG`, for `packageIndex`, `choice` and
   `packageManager`.** The default is for an option left out. `packageIndex: null` and
-  `choice: null` were taken as the default; `packageManager: "yarn"` made a manager that failed
+  `choice: null` were taken as the default, and so was a `choice` that is a list;
+  `packageManager: "yarn"` made a manager that failed
   with a `TypeError` at the first install. `PACKAGE_MANAGERS` (`src/package.ts`) lists the
   installers.
 

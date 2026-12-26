@@ -346,7 +346,7 @@ own — a proxy, a certificate, a token named there reach it — and per install
 ```typescript
 const INSTALLERS = {
     bun: {
-        args: () => ["add"],
+        args: () => ["add", "--ignore-scripts"],
         env: (pwd) => ({
             XDG_CONFIG_HOME: pwd,           // .bunfig.toml
             NPM_CONFIG_USERCONFIG: devNull, // bun reads the file this names instead of ~/.npmrc
@@ -365,9 +365,11 @@ const INSTALLERS = {
 So the registry asked is the one the manager was given, a token the user keeps in a file for
 that host is not sent to it, and what an installer downloaded is kept under the working
 directory whatever cache the environment names. npm asks for the package and for nothing else
-(no advisories, no look for a newer npm) and runs no script a package brings (`--ignore-scripts`;
-bun runs none): a FHIR package is files. npm's global configuration (`<prefix>/etc/npmrc`, or
-the file `globalconfig` names) is still read — it is the machine's, not the user's.
+(no advisories, no look for a newer npm). Neither installer runs a script (`--ignore-scripts`):
+a FHIR package is files. Without the flag npm runs the install scripts of the package it
+installs, and bun those of the `package.json` of the working directory (and, as it documents,
+of the dependencies on its list of trusted ones). npm's global configuration (`<prefix>/etc/npmrc`, or whatever file
+`globalconfig` names in the environment) is not closed: it is still read and may name who asks.
 
 A user name and a password in the address of the registry are sent by the manager and by bun
 with every request to that host. npm sends them with the request for the versions only, so the

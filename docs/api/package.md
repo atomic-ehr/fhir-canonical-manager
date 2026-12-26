@@ -53,8 +53,8 @@ is `INVALID_CONFIG`.
 
 With a list of arguments and no shell (`execFile`), in `pwd`, with the environment of the
 process — and without the user's own files (`~/.npmrc`, `~/.bunfig.toml`, the file
-`userconfig` names), with its cache under `pwd`, and npm with `--ignore-scripts` (bun runs no
-script of a package). What is set for each installer, what a
+`userconfig` names), with its cache under `pwd`, and with `--ignore-scripts`: no script of a
+package or of the `package.json` in `pwd` is run. What is set for each installer, what a
 registry is told about who asks and what is not:
 ["Environment Variables" in cli-reference.md](../cli-reference.md#environment-variables);
 why: [implementation.md](../implementation.md#security-considerations).

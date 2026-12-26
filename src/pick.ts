@@ -187,7 +187,7 @@ const CHOICE_SEVERAL = new Set(["newest", "error", "errorIfDifferent"]);
 
 /** `Config.choice` as it is used, or INVALID_CONFIG: a misspelt mode is not the default. */
 export function checkedChoice(choice: ChoiceConfig | undefined): Required<ChoiceConfig> {
-    if (choice !== undefined && (choice === null || typeof choice !== "object")) {
+    if (choice !== undefined && (choice === null || typeof choice !== "object" || Array.isArray(choice))) {
         throw new FcmError("INVALID_CONFIG", `choice is an object, not ${JSON.stringify(choice)}`);
     }
     const outsideContext = choice?.outsideContext === undefined ? "loaded" : choice.outsideContext;

@@ -344,20 +344,22 @@ not read the user's own files and keeps what it downloaded under the working dir
 
 | Installer | Given | So that |
 |-----------|-------|---------|
+| bun, npm | `--ignore-scripts` | nothing is run: npm would run the install scripts of the package it installs, bun those of the `package.json` of the working directory (and, as it documents, of the dependencies on its list of trusted ones) |
 | bun | `XDG_CONFIG_HOME` = the working directory | `.bunfig.toml` is not read, from there or from the home |
 | bun | `NPM_CONFIG_USERCONFIG` = the null device | `~/.npmrc` and the file this variable names are not read (bun reads it in this spelling) |
 | bun | `BUN_INSTALL_CACHE_DIR` = `<working directory>/.bun/install/cache` | a cache the environment names (`BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`) is not used |
 | npm | `--userconfig=<the null device>` | `~/.npmrc` and the file `NPM_CONFIG_USERCONFIG` / `npm_config_userconfig` names are not read: npm takes either spelling and the last one in the environment wins, a flag wins over both |
 | npm | `--cache=<working directory>/.npm` | a cache the environment names is not used |
 | npm | `--no-audit --no-update-notifier` | the registry is asked for the package and for nothing else |
-| npm | `--ignore-scripts` | nothing a package brings is run: npm would run its install scripts (bun runs none) |
 
-So the registry asked is the one the manager was given, and a token the user keeps in a file for
-that host is not sent to it. Everything else in the environment reaches the installer: a proxy
-(`HTTPS_PROXY`), a certificate (`NODE_EXTRA_CA_CERTS`), and a token named there. npm also reads
-its global configuration — `<prefix>/etc/npmrc`, or the file `globalconfig` names in the
-environment: that is the file of the machine, not of the user, and it is not closed (a flag does
-not win over the variable there).
+So the registry asked is the one the manager was given, and a token the user keeps in
+`~/.npmrc` or `~/.bunfig.toml` for that host is not sent to it. Everything else in the
+environment reaches the installer: a proxy (`HTTPS_PROXY`), a certificate
+(`NODE_EXTRA_CA_CERTS`), and a token named there.
+
+npm's global configuration is not closed: `<prefix>/etc/npmrc`, or whatever file `globalconfig`
+names in the environment (a flag does not win over the variable there). It stays as it is and
+may name who asks — a token written there for the host of the registry is sent.
 
 **A registry that needs to know who asks.**
 

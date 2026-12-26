@@ -421,8 +421,22 @@ describe("the installer the manager starts", () => {
             }
         }, 60_000);
 
-        test(`${packageManager}: nothing a package brings is run — its install scripts stay files`, async () => {
+        test(`${packageManager}: nothing is run — the install scripts of a package and of the working directory stay text`, async () => {
             const workingDir = path.join(root, `wd-scripted-${packageManager}`);
+            // npm runs the scripts of the package it installs, bun those of this package.json.
+            await fs.mkdir(workingDir, { recursive: true });
+            await fs.writeFile(
+                path.join(workingDir, "package.json"),
+                JSON.stringify({
+                    name: "workspace",
+                    version: "1.0.0",
+                    private: true,
+                    dependencies: {},
+                    scripts: Object.fromEntries(
+                        Object.keys(SCRIPTS).map((step) => [step, `echo ran > ran-of-the-directory-${step}.txt`]),
+                    ),
+                }),
+            );
             await installPackages(["scripted.pkg@1.0.0"], workingDir, packageManager, registry);
             expect(await fs.readdir(path.join(workingDir, "node_modules"))).toContain("scripted.pkg");
             expect((await fs.readdir(workingDir)).filter((name) => name.startsWith("ran-"))).toEqual([]);

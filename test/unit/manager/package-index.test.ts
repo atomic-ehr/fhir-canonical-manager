@@ -53,6 +53,8 @@ describe("packageIndex config resolution", () => {
             [{ packageIndex: null }, 'packageIndex is "use", "recover" or "regenerate", not null'],
             [{ choice: null }, "choice is an object, not null"],
             [{ choice: "newest" }, 'choice is an object, not "newest"'],
+            [{ choice: [] }, "choice is an object, not []"],
+            [{ choice: ["newest"] }, 'choice is an object, not ["newest"]'],
             [{ choice: { several: null } }, 'choice.several is "newest", "error" or "errorIfDifferent", not null'],
             [{ choice: { outsideContext: null } }, 'choice.outsideContext is "loaded" or "error", not null'],
             [{ packageManager: null }, 'packageManager is "bun" or "npm", not null'],
