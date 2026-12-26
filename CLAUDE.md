@@ -129,7 +129,7 @@ test("hello world", () => {
 
 ## Key Files
 - `src/index.ts` - Main exports
-- `src/manager/canonical.ts` - Core manager implementation
+- `src/manager/canonical.ts` - The manager: the entry, which lists the files of `src/manager/` beside it
 - `src/cli/index.ts` - CLI entry point
 - `test/index.test.ts` - Core tests
 - `spec.md` - Full specification

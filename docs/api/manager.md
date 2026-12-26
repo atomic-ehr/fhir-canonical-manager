@@ -229,7 +229,7 @@ await manager.destroy();
 
 ## Implementation Details
 
-- Location: `src/manager/canonical.ts`
+- Location: `src/manager/` — `canonical.ts` is the entry and lists the files beside it
 - Dependencies: All other modules
 - State: Maintains cache, reference manager, and package list
 - Thread Safety: Not thread-safe; use one instance per process

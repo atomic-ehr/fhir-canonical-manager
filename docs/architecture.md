@@ -145,7 +145,21 @@ graph TB
 **Purpose**: Orchestrate all components
 
 **Components**:
-- `canonical.ts` - Main CanonicalManager implementation
+- `canonical.ts` - The entry: `createCanonicalManager(config)` makes the state and the object a caller holds
+- `options.ts` - The options that are checked when a manager is made
+- `state.ts` - The state of one manager: what it was given, what it holds, what changes
+- `queue.ts` - One change at a time; a reader waits for the change that is going on
+- `archives.ts` - An archive of a package: read, checked, kept under its hash
+- `local-packages.ts` - Local folders as packages
+- `sources.ts` - What the installer is given: archives, addresses and tags that are asked once
+- `build.ts` - The cache key and the build: an index made aside and put in place whole
+- `lifecycle.ts` - `init` and `destroy`, and a change that is put back whole when it fails
+- `answers.ts` - `resolve`, `read` and `search`: which entry answers
+- `missing.ts` - `resolveMissing`
+- `packages.ts` - Packages added later, `flushCache`, `prune`
+- `package-spec.ts`, `index-patch.ts` - How a package is named; the patches of an index entry
+
+Every function of these files takes the state as its first argument; nothing is kept in a closure.
 
 **Key Features**:
 - Component initialization

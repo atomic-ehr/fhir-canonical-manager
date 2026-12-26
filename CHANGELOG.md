@@ -4,11 +4,13 @@ Moving code from an older version: [docs/migrating-to-ctx.md](docs/migrating-to-
 
 ## Unreleased
 
-- **Inside only: the manager is functions over one state.** `createCanonicalManager` no longer holds
-  its functions in a closure of 1200 lines: what a manager was given, what it holds and what changes
-  is one object (`createManagerState(config)`), and each function takes it as its first argument.
-  Nothing a caller sees is different: the exports and their types are the same, and so is what the
-  manager does.
+- **Inside only: the manager is functions over one state, in twelve files by topic.**
+  `createCanonicalManager` no longer holds its functions in a closure of 1200 lines: what a manager
+  was given, what it holds and what changes is one object (`createManagerState(config)`), and each
+  function takes it as its first argument. `src/manager/canonical.ts` is the entry and lists the
+  files beside it (options, state, queue, archives, local packages, sources, build, lifecycle,
+  answers, missing, packages). Nothing a caller sees is different: the exports and their types are
+  the same, and so is what the manager does.
 
 ## 0.4.0
 
